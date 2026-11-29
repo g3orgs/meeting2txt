@@ -1,0 +1,76 @@
+"""Download and verify the token-free German transcription resources."""
+import argparse
+import importlib.metadata
+import sys
+import tempfile
+import wave
+from pathlib import Path
+
+from speech import ASR_MODEL, _cached_model, _check_alignment_resources
+
+
+def runtime_check():
+    version = importlib.metadata.version("whisperx")
+    if version != "3.8.6":
+        raise RuntimeError(f"WhisperX 3.8.6 wird benötigt; installiert ist {version}.")
+    import whisperx  # noqa: F401 - ensure the full worker stack can be imported
+    print("Bereit: WhisperX-Laufzeitumgebung.")
+
+
+def check():
+    runtime_check()
+    _cached_model(ASR_MODEL, ("model.bin", "tokenizer.json"))
+    _check_alignment_resources()
+    print("Bereit: WhisperX, deutsches Sprachmodell, Zeitstempelmodell und NLTK-Daten.")
+
+
+def download():
+    from huggingface_hub import snapshot_download
+    import nltk
+    import torchaudio
+
+    print(f"Lade {ASR_MODEL} (rund 486 MB) …", flush=True)
+    snapshot_download(ASR_MODEL)
+    print("Lade deutsches Zeitstempelmodell …", flush=True)
+    torchaudio.pipelines.VOXPOPULI_ASR_BASE_10K_DE.get_model()
+    print("Lade deutsche Satzgrenzen …", flush=True)
+    if not nltk.download("punkt_tab", quiet=True):
+        raise RuntimeError("NLTK-Daten punkt_tab konnten nicht geladen werden.")
+    check()
+    smoke()
+
+
+def smoke():
+    import speech
+
+    # Exercise the exact offline path used by the worker without using a
+    # person's recording. Silence still loads WhisperX and its bundled VAD.
+    with tempfile.TemporaryDirectory(prefix="meeting2txt-modeltest-") as folder:
+        audio = Path(folder) / "probe.wav"
+        with wave.open(str(audio), "wb") as recording:
+            recording.setnchannels(1)
+            recording.setsampwidth(2)
+            recording.setframerate(16000)
+            recording.writeframes(bytes(16000 * 2))
+        speech.transcribe([audio], lambda _: None)
+    whisperx = speech._runtime()
+    speech._check_alignment_resources()
+    _, metadata = whisperx.load_align_model("de", "cpu", model_cache_only=True)
+    if metadata.get("language") != "de":
+        raise RuntimeError("Das deutsche Zeitstempelmodell konnte nicht geprüft werden.")
+    print("Offline-Test bestanden: Spracherkennung und deutsches Zeitstempelmodell starten.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--download", action="store_true", help="fehlende Modelle laden und testen")
+    mode.add_argument("--smoke", action="store_true", help="vorhandene Modelle offline starten")
+    mode.add_argument("--runtime-check", action="store_true", help="nur WhisperX-Umgebung prüfen")
+    args = parser.parse_args()
+    try:
+        (download if args.download else smoke if args.smoke else
+         runtime_check if args.runtime_check else check)()
+    except Exception as error:
+        print(f"Einrichtung unvollständig: {error}", file=sys.stderr)
+        sys.exit(1)

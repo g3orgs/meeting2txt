@@ -1,0 +1,339 @@
+"""Recorder settings with an ordered list of reusable speaker names."""
+import os
+import json
+import sys
+from pathlib import Path
+from PySide6.QtCore import QProcess, Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
+    QLineEdit, QListWidget, QStackedWidget, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
+)
+from cyber_button import CyberButton as QPushButton
+
+from speaker_names import VERSION, save_names, saved_names
+from audio_formats import FORMATS, selected_format, selected_quality
+from app_theme import apply_theme, theme_name
+from speaker_setup_dialog import SpeakerSetupDialog
+from base_model_setup_dialog import BaseModelSetupDialog
+from model_cache import configured_cache, default_cache
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, settings, parent=None, section="Aufnahme"):
+        super().__init__(parent)
+        self.settings = settings
+        self.model_setup_done = False
+        self.model_scan = None
+        self.setWindowTitle("Einstellungen · meeting2txt")
+        self.resize(720, 630)
+        root = QVBoxLayout(self)
+        content = QHBoxLayout()
+        root.addLayout(content, 1)
+
+        self.sections = QListWidget()
+        self.sections.addItems(["Aufnahme", "Sprecher", "Modelle", "Darstellung", "Version"])
+        self.sections.setFixedWidth(150)
+        content.addWidget(self.sections)
+        self.pages = QStackedWidget()
+        content.addWidget(self.pages, 1)
+        self.pages.addWidget(self.audio_page())
+        self.pages.addWidget(self.speaker_page())
+        self.pages.addWidget(self.models_page())
+        self.pages.addWidget(self.appearance_page())
+        self.pages.addWidget(self.version_page())
+        self.sections.currentRowChanged.connect(self.pages.setCurrentIndex)
+        items = self.sections.findItems(section, Qt.MatchFlag.MatchExactly)
+        self.sections.setCurrentRow(self.sections.row(items[0]) if items else 0)
+
+        buttons = QDialogButtonBox()
+        self.save_button = QPushButton("Speichern")
+        self.save_button.setObjectName("primary")
+        buttons.addButton(self.save_button, QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton(QPushButton("Abbrechen"), QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(self.save)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+        self.finished.connect(self.stop_model_scan)
+        self.scan_cache()
+
+    def speaker_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(QLabel("Sprechernamen"))
+        hint = QLabel("Diese Namen stehen bei der Zuordnung im Transkript zur Auswahl.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.table = QTableWidget(0, 1)
+        self.table.setHorizontalHeaderLabels(["Name"])
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked |
+                                   QAbstractItemView.EditTrigger.EditKeyPressed |
+                                   QAbstractItemView.EditTrigger.SelectedClicked)
+        layout.addWidget(self.table, 1)
+        for name in saved_names(self.settings):
+            self.insert_name(name)
+        row = QHBoxLayout()
+        self.add_button = QPushButton("+ Hinzufügen")
+        self.remove_button = QPushButton("− Entfernen")
+        self.up_button = QPushButton("↑")
+        self.down_button = QPushButton("↓")
+        self.up_button.setToolTip("Nach oben verschieben")
+        self.down_button.setToolTip("Nach unten verschieben")
+        self.add_button.clicked.connect(lambda: self.insert_name(""))
+        self.remove_button.clicked.connect(self.remove_name)
+        self.up_button.clicked.connect(lambda: self.move_name(-1))
+        self.down_button.clicked.connect(lambda: self.move_name(1))
+        self.table.itemSelectionChanged.connect(self.update_buttons)
+        for widget in (self.add_button, self.remove_button, self.up_button, self.down_button):
+            row.addWidget(widget)
+        row.addStretch()
+        layout.addLayout(row)
+        self.update_buttons()
+        return page
+
+    def models_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(QLabel("Lokale Modelle"))
+        self.cache_folder = QLineEdit(str(configured_cache(self.settings) or default_cache()))
+        self.cache_folder.setReadOnly(True)
+        self.cache_folder.setAccessibleName("Hugging-Face-Modellcache")
+        layout.addWidget(self.cache_folder)
+        cache_actions = QHBoxLayout()
+        self.choose_cache_button = QPushButton("Ordner wählen …")
+        self.choose_cache_button.clicked.connect(self.choose_cache)
+        self.scan_cache_button = QPushButton("Scannen")
+        self.scan_cache_button.clicked.connect(self.scan_cache)
+        cache_actions.addWidget(self.choose_cache_button)
+        cache_actions.addWidget(self.scan_cache_button)
+        cache_actions.addStretch()
+        layout.addLayout(cache_actions)
+        self.base_model = QLabel("Basismodell: wird geprüft …")
+        self.alignment_model = QLabel("Deutsches Zeitstempelmodell: wird geprüft …")
+        self.speaker_model = QLabel("Sprechermodell: wird geprüft …")
+        for widget in (self.base_model, self.alignment_model, self.speaker_model):
+            widget.setWordWrap(True)
+            widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            layout.addWidget(widget)
+        layout.addSpacing(10)
+        layout.addWidget(QLabel("Basistranskription"))
+        base_hint = QLabel("Sprachmodell etwa 486 MB, deutsches Zeitstempelmodell etwa 378 MB, "
+                           "dazu kleine Sprachdaten. Einmaliger Download; danach offline nutzbar.")
+        base_hint.setWordWrap(True)
+        layout.addWidget(base_hint)
+        base_row = QHBoxLayout()
+        self.base_download_button = QPushButton("Basismodelle herunterladen …")
+        self.base_download_button.clicked.connect(self.setup_base_models)
+        base_row.addWidget(self.base_download_button)
+        base_row.addStretch()
+        layout.addLayout(base_row)
+        layout.addSpacing(10)
+        layout.addWidget(QLabel("Sprechermodell einrichten"))
+        model_hint = QLabel("Für die optionale Sprechererkennung das Modell einmalig mit einem "
+                            "persönlichen Hugging-Face-Lesetoken herunterladen.")
+        model_hint.setWordWrap(True)
+        layout.addWidget(model_hint)
+        model_row = QHBoxLayout()
+        self.model_button = QPushButton("Modell einrichten …")
+        self.model_button.clicked.connect(self.setup_speaker_model)
+        model_row.addWidget(self.model_button)
+        model_row.addStretch()
+        layout.addLayout(model_row)
+        self.model_message = QLabel("")
+        self.model_message.setWordWrap(True)
+        layout.addWidget(self.model_message)
+        layout.addStretch()
+        return page
+
+    def choose_cache(self):
+        chosen = QFileDialog.getExistingDirectory(self, "Modellcache suchen", self.cache_folder.text())
+        if chosen:
+            self.cache_folder.setText(chosen)
+            self.scan_cache()
+
+    def scan_cache(self):
+        self.stop_model_scan()
+        self.save_button.setEnabled(False)
+        self.model_button.setEnabled(False)
+        self.base_download_button.setEnabled(False)
+        self.base_model.setText("Basismodell: wird gesucht …")
+        self.alignment_model.setText("Deutsches Zeitstempelmodell: wird gesucht …")
+        self.speaker_model.setText("Sprechermodell: wird gesucht …")
+        process = QProcess(self)
+        self.model_scan = process
+        process.finished.connect(lambda *_: self.cache_scanned(process))
+        process.errorOccurred.connect(lambda *_: self.cache_scanned(process))
+        process.start(sys.executable, [str(Path(__file__).with_name("model_cache.py")),
+                                       self.cache_folder.text()])
+
+    def stop_model_scan(self, *_):
+        process = self.model_scan
+        self.model_scan = None
+        if process:
+            process.finished.disconnect()
+            process.errorOccurred.disconnect()
+            if process.state() != QProcess.ProcessState.NotRunning:
+                process.kill()
+                process.waitForFinished(1500)
+            process.deleteLater()
+
+    def cache_scanned(self, process):
+        if process is not self.model_scan:
+            return
+        self.model_scan = None
+        process.finished.disconnect()
+        process.errorOccurred.disconnect()
+        self.save_button.setEnabled(True)
+        self.model_button.setEnabled(True)
+        self.base_download_button.setEnabled(True)
+        try:
+            result = json.loads(bytes(process.readAllStandardOutput()))
+            self.cache_folder.setText(result["cache"])
+            for key, widget in (("base", self.base_model), ("speaker", self.speaker_model)):
+                name = result["names"][key]
+                path = result["models"][key]
+                widget.setText(f"{name}: {'gefunden' if path else 'nicht gefunden'}")
+                widget.setToolTip(path or f"Im Cache {result['cache']} nicht gefunden")
+            alignment = result.get("alignment")
+            self.alignment_model.setText("Deutsches Zeitstempelmodell: " +
+                                         ("gefunden" if alignment else "nicht gefunden"))
+            self.alignment_model.setToolTip(alignment or "Torchaudio-Cache prüfen")
+        except (ValueError, KeyError, TypeError):
+            detail = bytes(process.readAllStandardError()).decode(errors="replace").strip()
+            self.base_model.setText("Modellscan fehlgeschlagen: " + (detail or "Ordner prüfen."))
+            self.alignment_model.setText("")
+            self.speaker_model.setText("")
+        process.deleteLater()
+
+    def closeEvent(self, event):
+        self.stop_model_scan()
+        super().closeEvent(event)
+
+    def setup_speaker_model(self):
+        from transcription_ui import python_for_whisperx
+
+        python = python_for_whisperx(self.settings)
+        if not python or not python.is_file() or not os.access(python, os.X_OK):
+            self.model_message.setText("WhisperX-Umgebung fehlt. Bitte die Installation erneut ausführen.")
+            return
+        if SpeakerSetupDialog(python, self, cache_dir=self.cache_folder.text()).exec():
+            self.model_setup_done = True
+            self.model_message.setText("Sprechermodell ist bereit.")
+            self.settings.setValue("models/hf_hub_cache", self.cache_folder.text())
+            self.settings.sync()
+            self.scan_cache()
+
+    def setup_base_models(self):
+        from transcription_ui import python_for_whisperx
+
+        python = python_for_whisperx(self.settings)
+        if not python or not python.is_file() or not os.access(python, os.X_OK):
+            self.model_message.setText("WhisperX-Umgebung fehlt. Bitte die Installation erneut ausführen.")
+            return
+        if BaseModelSetupDialog(python, self, cache_dir=self.cache_folder.text()).exec():
+            self.model_setup_done = True
+            self.model_message.setText("Basismodelle sind bereit.")
+            self.settings.setValue("models/hf_hub_cache", self.cache_folder.text())
+            self.settings.sync()
+            self.scan_cache()
+
+    def audio_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(QLabel("Aufnahmeformat"))
+        self.audio_format = QComboBox()
+        for fmt, description in (("opus", "Opus"), ("flac", "FLAC"),
+                                 ("mp3", "MP3"), ("ogg", "Ogg Vorbis")):
+            self.audio_format.addItem(description, fmt)
+        self.audio_format.setCurrentIndex(self.audio_format.findData(selected_format(self.settings)))
+        layout.addWidget(self.audio_format)
+        layout.addWidget(QLabel("Qualität"))
+        self.audio_quality = QComboBox()
+        layout.addWidget(self.audio_quality)
+        self.audio_format.currentIndexChanged.connect(self.update_quality)
+        self.update_quality()
+        layout.addStretch()
+        return page
+
+    def appearance_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(QLabel("Farbschema"))
+        self.theme = QComboBox()
+        self.theme.addItem("Hell", "light")
+        self.theme.addItem("Dunkel", "dark")
+        self.theme.addItem("Cyberpunk HUD", "cyberpunk")
+        self.theme.setCurrentIndex(self.theme.findData(theme_name(self.settings)))
+        layout.addWidget(self.theme)
+        hint = QLabel("Gilt für alle Fenster und wird beim nächsten Start beibehalten.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        layout.addStretch()
+        return page
+
+    def update_quality(self):
+        fmt = self.audio_format.currentData()
+        self.audio_quality.clear()
+        self.audio_quality.addItems(FORMATS[fmt])
+        self.audio_quality.setCurrentText(selected_quality(self.settings, fmt))
+
+    def version_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        title = QLabel("meeting2txt")
+        title.setStyleSheet("font-size: 20px; font-weight: 700;")
+        layout.addWidget(title)
+        layout.addWidget(QLabel(f"Version {VERSION}"))
+        layout.addWidget(QLabel("Lokale Aufnahme und Transkription"))
+        layout.addStretch()
+        return page
+
+    def insert_name(self, name):
+        index = self.table.rowCount()
+        self.table.insertRow(index)
+        self.table.setItem(index, 0, QTableWidgetItem(name))
+        self.table.selectRow(index)
+        if not name:
+            self.table.editItem(self.table.item(index, 0))
+
+    def remove_name(self):
+        row = self.table.currentRow()
+        if row >= 0:
+            self.table.removeRow(row)
+            if self.table.rowCount():
+                self.table.selectRow(min(row, self.table.rowCount() - 1))
+        self.update_buttons()
+
+    def move_name(self, offset):
+        row = self.table.currentRow()
+        target = row + offset
+        if row < 0 or not 0 <= target < self.table.rowCount():
+            return
+        current = self.table.item(row, 0).text()
+        other = self.table.item(target, 0).text()
+        self.table.item(row, 0).setText(other)
+        self.table.item(target, 0).setText(current)
+        self.table.selectRow(target)
+
+    def update_buttons(self):
+        row = self.table.currentRow()
+        self.remove_button.setEnabled(row >= 0)
+        self.up_button.setEnabled(row > 0)
+        self.down_button.setEnabled(0 <= row < self.table.rowCount() - 1)
+
+    def save(self):
+        names = [self.table.item(row, 0).text().strip()
+                 for row in range(self.table.rowCount())]
+        save_names(self.settings, names)
+        fmt = self.audio_format.currentData()
+        self.settings.setValue("audio/format", fmt)
+        self.settings.setValue("audio/quality/" + fmt, self.audio_quality.currentText())
+        self.settings.setValue("appearance/theme", self.theme.currentData())
+        self.settings.setValue("models/hf_hub_cache", self.cache_folder.text())
+        self.settings.sync()
+        apply_theme(self.settings)
+        self.accept()

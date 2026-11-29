@@ -1,0 +1,426 @@
+#!/usr/bin/env bash
+# Install the Linux app and its token-free, local CPU transcription stack.
+set -Eeuo pipefail
+
+source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/meeting2txt"
+app_dir="$data_dir/app"
+gui_env="$data_dir/venv"
+speech_env="$data_dir/whisperx-env"
+gui_python="$gui_env/bin/python"
+speech_python="$speech_env/bin/python"
+launcher="$HOME/.local/bin/meeting2txt"
+log_file="$data_dir/install.log"
+total_steps=8
+completed_steps=0
+busy_stage=0
+
+if [[ -t 1 && -z ${NO_COLOR:-} && ${TERM:-} != dumb ]]; then
+    green=$'\033[32m'; red=$'\033[31m'; amber=$'\033[33m'
+    cyan=$'\033[36m'; muted=$'\033[2m'; reset=$'\033[0m'
+else
+    green=; red=; amber=; cyan=; muted=; reset=
+fi
+
+usage() {
+    printf '%s\n' "Aufruf: bash install.sh [--check] [--dry-run]" \
+        "  --check    vorhandene Installation und Modelle prüfen" \
+        "  --dry-run  geplante Schritte anzeigen"
+}
+
+case "${1:-}" in
+    --check) mode=check ;;
+    --dry-run) mode=dry_run ;;
+    "") mode=install ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+status() {
+    local kind=$1 message=$2
+    case "$kind" in
+        ok) printf '  %s●%s OK · %s\n' "$green" "$reset" "$message" ;;
+        fail) printf '  %s●%s FEHLER · %s\n' "$red" "$reset" "$message" >&2 ;;
+        note) printf '  %s●%s HINWEIS · %s\n' "$amber" "$reset" "$message" ;;
+    esac
+}
+
+stage_done() {
+    printf '%s[%d/%d]%s %s●%s OK · %s\n' "$cyan" "$((completed_steps + 1))" "$total_steps" "$reset" "$green" "$reset" "$1"
+    printf 'OK · %s\n' "$1" >> "$log_file"
+    completed_steps=$((completed_steps + 1))
+}
+
+stage_failed() {
+    local retry_path=$source_dir/install.sh
+    printf '%s[%d/%d]%s %s●%s FEHLER · %s\n' "$cyan" "$((completed_steps + 1))" "$total_steps" "$reset" "$red" "$reset" "$1" >&2
+    printf 'FEHLER · %s fehlgeschlagen.\n' "$1" >> "$log_file"
+    if ((busy_stage)) && [[ -s $log_file ]]; then
+        printf '  Letzte Meldungen aus %s:\n' "$log_file" >&2
+        tail -n 25 "$log_file" >&2
+    fi
+    [[ -f $app_dir/install.sh ]] && retry_path=$app_dir/install.sh
+    printf '  Erneuter Versuch: bash %q\n' "$retry_path" >&2
+}
+
+run_stage() {
+    local title=$1 result
+    busy_stage=0
+    shift
+    printf '\n[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$title" >> "$log_file"
+    if "$@" > >(tee -a "$log_file") 2> >(tee -a "$log_file" >&2); then
+        stage_done "$title"
+    else
+        result=$?
+        stage_failed "$title"
+        return "$result"
+    fi
+}
+
+run_busy_stage() {
+    local title=$1 result
+    busy_stage=1
+    shift
+    printf '\n[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$title" >> "$log_file"
+    if "$@" >> "$log_file" 2>&1; then
+        stage_done "$title"
+    else
+        result=$?
+        stage_failed "$title"
+        return "$result"
+    fi
+}
+
+system_tools() {
+    local missing=() tool
+    for tool in python3 ffmpeg ffplay pactl; do
+        command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+    done
+    if ((${#missing[@]})); then
+        printf 'Fehlende Systemprogramme: %s\n' "${missing[*]}"
+        return 1
+    fi
+}
+
+install_system_packages() {
+    local packages=()
+    if command -v apt-get >/dev/null 2>&1; then
+        packages=(python3 python3-venv ffmpeg pulseaudio-utils)
+        sudo apt-get update || return
+        sudo apt-get install -y "${packages[@]}" || return
+    elif command -v dnf >/dev/null 2>&1; then
+        packages=(python3 python3-pip ffmpeg pulseaudio-utils)
+        sudo dnf install -y "${packages[@]}" || return
+    elif command -v pacman >/dev/null 2>&1; then
+        packages=(python ffmpeg libpulse)
+        sudo pacman -S --needed --noconfirm "${packages[@]}" || return
+    else
+        echo "Bitte python3, venv, ffmpeg, ffplay und pactl mit dem Paketmanager installieren." >&2
+        return 1
+    fi
+}
+
+ensure_system() {
+    if ! system_tools; then
+        status note "Fehlende Systempakete werden installiert. Dafür kann sudo fragen."
+        install_system_packages || return
+        system_tools || return
+    fi
+}
+
+check_ffmpeg() {
+    local encoder encoders devices
+    if ! encoders=$(ffmpeg -hide_banner -encoders 2>&1); then
+        echo "FFmpeg konnte die Encoder nicht auflisten: $encoders" >&2
+        return 1
+    fi
+    for encoder in libopus flac libmp3lame libvorbis; do
+        if ! grep -Eq "^[[:space:]]*A[^[:space:]]*[[:space:]]+$encoder([[:space:]]|$)" \
+            <<< "$encoders"; then
+            echo "FFmpeg benötigt den Encoder $encoder." >&2
+            return 1
+        fi
+    done
+    if ! devices=$(ffmpeg -hide_banner -devices 2>&1); then
+        echo "FFmpeg konnte die Eingabegeräte nicht auflisten: $devices" >&2
+        return 1
+    fi
+    if ! grep -Eq '^[[:space:]]*DE[[:space:]]+pulse([[:space:]]|$)' \
+        <<< "$devices"; then
+        echo "FFmpeg benötigt PulseAudio-Eingabe (libpulse)." >&2
+        return 1
+    fi
+}
+
+repair_ffmpeg() {
+    local issue
+    if issue=$(check_ffmpeg 2>&1); then
+        return 0
+    fi
+    status note "$issue"
+    status note "Das passende FFmpeg-Paket wird nachinstalliert. Dafür kann sudo fragen."
+    if command -v apt-get >/dev/null 2>&1; then
+        sudo apt-get update || return
+        sudo apt-get install -y ffmpeg libavcodec-extra || return
+    elif command -v dnf >/dev/null 2>&1; then
+        sudo dnf install -y ffmpeg || return
+    elif command -v pacman >/dev/null 2>&1; then
+        sudo pacman -S --noconfirm ffmpeg libpulse || return
+    else
+        echo "Für diese Distribution ist keine automatische FFmpeg-Reparatur bekannt." >&2
+        return 1
+    fi
+    if ! check_ffmpeg; then
+        echo "Das FFmpeg-Paket dieser Distribution enthält weiterhin nicht alle benötigten Funktionen." >&2
+        return 1
+    fi
+}
+
+python_command() {
+    local candidate path version found=0
+    path="$data_dir/python-bin/python3.12"
+    if [[ -x $path ]] && "$path" -c 'import sys; assert (3, 10) <= sys.version_info[:2] < (3, 14)' 2>/dev/null; then
+        printf '%s\n' "$path"
+        return 0
+    fi
+    for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
+        if path=$(command -v "$candidate" 2>/dev/null); then
+            if "$path" -c 'import sys; assert (3, 10) <= sys.version_info[:2] < (3, 14)' 2>/dev/null; then
+                printf '%s\n' "$path"
+                return 0
+            fi
+        fi
+    done
+    echo "Kein geeignetes Python gefunden (benötigt: 3.10 bis 3.13)." >&2
+    echo "Gefundene Interpreter im PATH:" >&2
+    for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
+        if path=$(command -v "$candidate" 2>/dev/null); then
+            found=1
+            version=$("$path" --version 2>&1) || version="Start fehlgeschlagen: $version"
+            printf '  %-12s %s · %s\n' "$candidate" "$path" "$version" >&2
+        fi
+    done
+    ((found)) || echo "  Kein python3-Befehl gefunden." >&2
+    if [[ -r /etc/os-release ]]; then
+        ( . /etc/os-release; printf 'Distribution: %s %s\n' "${ID:-unbekannt}" "${VERSION_ID:-}" ) >&2
+    fi
+    echo "Zur Prüfung auf dieser VM: command -v python3; python3 --version; cat /etc/os-release" >&2
+    return 1
+}
+
+install_managed_python() {
+    local uv="$data_dir/uv-bin/uv" installer
+    status note "Python 3.12 wird im Benutzerverzeichnis installiert; das System-Python bleibt unverändert."
+    mkdir -p "$data_dir/uv-bin" "$data_dir/python" "$data_dir/python-bin" || return
+    if [[ ! -x $uv ]]; then
+        installer=$(mktemp) || return
+        if command -v curl >/dev/null 2>&1; then
+            curl -fLsS --retry 3 https://astral.sh/uv/0.13.10/install.sh -o "$installer" || { rm -f "$installer"; return 1; }
+        elif command -v wget >/dev/null 2>&1; then
+            wget -q --tries=3 -O "$installer" https://astral.sh/uv/0.13.10/install.sh || { rm -f "$installer"; return 1; }
+        else
+            echo "Für die automatische Python-Installation wird curl oder wget benötigt." >&2
+            return 1
+        fi
+        if ! UV_UNMANAGED_INSTALL="$data_dir/uv-bin" sh "$installer"; then
+            rm -f "$installer"
+            return 1
+        fi
+        rm -f "$installer"
+    fi
+    UV_PYTHON_INSTALL_DIR="$data_dir/python" UV_PYTHON_BIN_DIR="$data_dir/python-bin" \
+        "$uv" python install 3.12 || return
+    python=$(python_command 2>/dev/null) || {
+        echo "Das verwaltete Python 3.12 wurde nicht gefunden." >&2
+        return 1
+    }
+}
+
+ensure_python() {
+    local candidate diagnostic
+    if python=$(python_command 2>/dev/null); then
+        return 0
+    fi
+    status note "Ein passendes Python wird über den Paketmanager gesucht. Dafür kann sudo fragen."
+    if command -v apt-get >/dev/null 2>&1 && command -v apt-cache >/dev/null 2>&1; then
+        sudo apt-get update || return
+        for candidate in python3.13 python3.12 python3.11 python3.10; do
+            if apt-cache show "$candidate" >/dev/null 2>&1 &&
+               apt-cache show "$candidate-venv" >/dev/null 2>&1; then
+                if sudo apt-get install -y "$candidate" "$candidate-venv"; then
+                    python=$(python_command 2>/dev/null) && return 0
+                fi
+            fi
+        done
+    elif command -v dnf >/dev/null 2>&1; then
+        for candidate in python3.13 python3.12 python3.11 python3.10; do
+            if dnf info "$candidate" >/dev/null 2>&1 &&
+               sudo dnf install -y "$candidate"; then
+                python=$(python_command 2>/dev/null) && return 0
+            fi
+        done
+    fi
+    if diagnostic=$(python_command 2>&1); then
+        python=$diagnostic
+        return 0
+    fi
+    if install_managed_python; then return 0; fi
+    printf '%s\n' "$diagnostic" >&2
+    echo "Auch die automatische Installation von Python 3.12 ist fehlgeschlagen." >&2
+    return 1
+}
+
+verify_prerequisites() {
+    repair_ffmpeg || return
+    ensure_python || return
+    status ok "Python: $($python --version)"
+}
+
+copy_app() {
+    mkdir -p "$app_dir" "$(dirname "$launcher")" || return
+    if [[ "$source_dir" != "$app_dir" ]]; then
+        cp "$source_dir"/*.py "$source_dir"/*.svg "$source_dir/requirements.txt" \
+           "$source_dir/start.sh" "$source_dir/install.sh" \
+           "$source_dir/uninstall.sh" "$app_dir/" || return
+    fi
+    chmod +x "$app_dir/start.sh" "$app_dir/install.sh" "$app_dir/uninstall.sh"
+}
+
+create_environments() {
+    if [[ $python == "$data_dir/python-bin/"* ]]; then
+        local uv="$data_dir/uv-bin/uv"
+        if [[ ! -x $gui_python ]]; then
+            UV_PYTHON_INSTALL_DIR="$data_dir/python" "$uv" venv --seed --python "$python" "$gui_env" || return
+        fi
+        if [[ ! -x $speech_python ]]; then
+            UV_PYTHON_INSTALL_DIR="$data_dir/python" "$uv" venv --seed --python "$python" "$speech_env" || return
+        fi
+        return 0
+    fi
+    if [[ ! -x $gui_python ]]; then
+        if ! "$python" -m venv "$gui_env"; then
+            status note "Python-venv fehlt; Systempakete werden ergänzt."
+            install_system_packages || return
+            "$python" -m venv "$gui_env" || return
+        fi
+    fi
+    if [[ ! -x $speech_python ]]; then
+        "$python" -m venv "$speech_env" || return
+    fi
+}
+
+gui_check() {
+    if [[ ! -x $gui_python ]]; then
+        echo "GUI-Umgebung fehlt: $gui_python"
+        return 1
+    fi
+    "$gui_python" -c 'import PySide6.QtWidgets'
+}
+
+speech_check() {
+    if [[ ! -x $speech_python ]]; then
+        echo "WhisperX-Umgebung fehlt: $speech_python"
+        return 1
+    fi
+    if [[ ! -f $app_dir/prepare_models.py ]]; then
+        echo "Modellprüfung fehlt: $app_dir/prepare_models.py"
+        return 1
+    fi
+    "$speech_python" "$app_dir/prepare_models.py" --runtime-check
+}
+
+check_item() {
+    local title=$1 result
+    shift
+    if result=$("$@" 2>&1); then
+        status ok "$title"
+    else
+        status fail "$title: ${result:-fehlt}"
+        return 1
+    fi
+}
+
+check_installation() {
+    local errors=0
+    check_item "Systemprogramme" system_tools || errors=$((errors + 1))
+    check_item "FFmpeg-Formate und PulseAudio-Eingabe" check_ffmpeg || errors=$((errors + 1))
+    check_item "Python 3.10–3.13" python_command || errors=$((errors + 1))
+    check_item "PySide6-Oberfläche" gui_check || errors=$((errors + 1))
+    check_item "WhisperX-Laufzeitumgebung" speech_check || errors=$((errors + 1))
+    if [[ -L $launcher && $(readlink -- "$launcher") == "$app_dir/start.sh" ]]; then
+        status ok "Startbefehl $launcher"
+    else
+        status fail "Startbefehl fehlt: $launcher"
+        errors=$((errors + 1))
+    fi
+    if pactl info >/dev/null 2>&1; then
+        status ok "Audiositzung erreichbar"
+    else
+        status note "Audiositzung derzeit nicht erreichbar; nach der Anmeldung prüfen."
+    fi
+    ((errors == 0))
+}
+
+finish_installation() {
+    if [[ -e $launcher && ! -L $launcher ]]; then
+        echo "Startdatei $launcher existiert bereits; sie wird nicht überschrieben." >&2
+        return 1
+    fi
+    if [[ -L $launcher && $(readlink -- "$launcher") != "$app_dir/start.sh" ]]; then
+        echo "Startlink $launcher gehört zu einem anderen Programm." >&2
+        return 1
+    fi
+    ln -sfn "$app_dir/start.sh" "$launcher" || return
+    check_installation
+}
+
+printf '\n%smeeting2txt · Einrichtung%s\n' "$cyan" "$reset"
+printf 'Ziel: %s\n' "$data_dir"
+
+if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
+    status fail "Dieser Installer unterstützt zunächst Linux auf x86_64."
+    exit 1
+fi
+
+if [[ $mode == check ]]; then
+    check_installation
+    exit
+fi
+if [[ $mode == dry_run ]]; then
+    local_step=0
+    for title in "Systemprogramme prüfen" "Audio und Python prüfen" \
+        "Programmdateien kopieren" "Python-Umgebungen erstellen" \
+        "PySide6 installieren" "PyTorch CPU installieren" \
+        "WhisperX installieren" "Start und Diagnose"; do
+        local_step=$((local_step + 1))
+        printf '  [%d/%d] %s\n' "$local_step" "$total_steps" "$title"
+    done
+    status note "Sprechererkennung ist optional; kein Token wird abgefragt."
+    exit
+fi
+
+if [[ $EUID -eq 0 ]]; then
+    status fail "Bitte als normaler Benutzer starten; nur Systempakete benötigen sudo."
+    exit 1
+fi
+if [[ ! -f $source_dir/meeting2txt.py || ! -f $source_dir/prepare_models.py ]]; then
+    status fail "install.sh muss aus dem vollständigen Projektarchiv gestartet werden."
+    exit 1
+fi
+
+mkdir -p "$data_dir"
+printf '\n[%s] meeting2txt · Installation gestartet; Quelle: %s\n' \
+    "$(date '+%Y-%m-%d %H:%M:%S')" "$source_dir" >> "$log_file"
+printf 'Ausführliche Meldungen: %s\n' "$log_file"
+run_stage "Systemprogramme prüfen" ensure_system
+run_stage "Audio und Python prüfen" verify_prerequisites
+run_stage "Programmdateien kopieren" copy_app
+run_stage "Python-Umgebungen erstellen" create_environments
+run_busy_stage "PySide6 installieren" "$gui_python" -m pip install -r "$app_dir/requirements.txt"
+run_busy_stage "PyTorch CPU installieren" "$speech_python" -m pip install \
+    --index-url https://download.pytorch.org/whl/cpu \
+    torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0
+run_busy_stage "WhisperX installieren" "$speech_python" -m pip install whisperx==3.8.6
+run_stage "Start und Diagnose" finish_installation
+printf '\n%sFertig.%s Start: %s\n' "$green" "$reset" "$launcher"
+status note "Beim ersten Start können die Basismodelle heruntergeladen werden."

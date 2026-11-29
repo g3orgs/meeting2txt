@@ -1,0 +1,24 @@
+# Lokale Aufnahmen und Projektdateien
+[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/
+.meeting2txt-project.json
+*.flac
+*.wav
+*.ogg
+*.opus
+*.mp3
+*.meeting2txt.*
+aufnahme.json
+
+# Lokale Installation und Modelle
+.venv/
+venv/
+whisperx-env/
+models/
+.cache/
+__pycache__/
+*.py[cod]
+*.log
+
+# Versandarchive und Arbeitsdateien
+*.zip
+.DS_Store

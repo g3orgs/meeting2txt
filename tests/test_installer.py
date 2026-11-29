@@ -1,0 +1,219 @@
+"""Exercise the real installer without network access or system changes."""
+import os
+import pty
+import fcntl
+import subprocess
+import struct
+import tempfile
+import termios
+import unittest
+from pathlib import Path
+
+
+INSTALLER = Path(__file__).resolve().parents[1] / "install.sh"
+
+
+class InstallerTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="meeting2txt-install-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.data = self.root / "data"
+        self.env = {**os.environ, "HOME": str(self.home), "XDG_DATA_HOME": str(self.data),
+                    "PATH": f"{self.bin}:/usr/bin:/bin", "NO_COLOR": "1"}
+
+        python = self.bin / "python3.13"
+        python.write_text("""#!/bin/sh
+if [ "$1" = -c ]; then [ "${M2T_FAKE_OLD_PYTHON:-}" != 1 ]; exit; fi
+if [ "$1" = --version ]; then
+    if [ "${M2T_FAKE_OLD_PYTHON:-}" = 1 ]; then echo 'Python 3.9.0'; else echo 'Python 3.12.0'; fi
+    exit 0
+fi
+if [ "$1" = -m ] && [ "$2" = venv ]; then
+    mkdir -p "$3/bin"
+    cp "$0" "$3/bin/python"
+    exit 0
+fi
+if [ "$1" = -m ] && [ "$2" = pip ]; then
+    sleep .1
+    if [ "${M2T_FAKE_FAIL:-}" = whisperx ] && [ "$3" = install ] && [ "$4" = 'whisperx==3.8.6' ]; then
+        echo 'Simulierter Paketfehler' >&2
+        exit 42
+    fi
+    exit 0
+fi
+if [ "${1##*/}" = prepare_models.py ]; then exit 0; fi
+echo "Unerwarteter Python-Aufruf: $*" >&2
+exit 1
+""")
+        python.chmod(0o755)
+        for name in ("python3", "python3.12", "python3.11", "python3.10"):
+            (self.bin / name).symlink_to(python)
+        ffmpeg = self.bin / "ffmpeg"
+        ffmpeg.write_text("""#!/bin/sh
+case "$2" in
+    -encoders)
+        if [ "${M2T_FAKE_MISSING_CODEC:-}" != 1 ] || [ -e "${M2T_FAKE_REPAIRED_FILE:-/nonexistent}" ]; then
+            printf ' A....D libopus test\\n'
+        fi
+        printf ' A....D flac test\\n A....D libmp3lame test\\n A....D libvorbis test\\n'
+        # Output larger than a pipe buffer exposed an intermittent SIGPIPE
+        # when the installer used grep -q with pipefail.
+        i=0
+        while [ "$i" -lt 3000 ]; do printf ' V..... filler\\n'; i=$((i + 1)); done
+        ;;
+    -devices) printf ' DE pulse test\\n' ;;
+    *) exit 1 ;;
+esac
+""")
+        ffmpeg.chmod(0o755)
+        for name in ("ffplay", "pactl"):
+            path = self.bin / name
+            path.write_text("#!/bin/sh\nexit 0\n")
+            path.chmod(0o755)
+        sudo = self.bin / "sudo"
+        sudo.write_text("""#!/bin/sh
+printf '%s\\n' "$*" >> "$M2T_FAKE_SUDO_LOG"
+case "$*" in *libavcodec-extra*) touch "$M2T_FAKE_REPAIRED_FILE" ;; esac
+exit 0
+""")
+        sudo.chmod(0o755)
+
+    def run_installer(self, *args):
+        return subprocess.run(["bash", str(INSTALLER), *args], env=self.env,
+                              capture_output=True, text=True, timeout=15)
+
+    def test_success_progress_and_check(self):
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"\[1/8\] ● OK · Systemprogramme prüfen\n")
+        self.assertIn("[8/8] ● OK · Start und Diagnose", result.stdout)
+        self.assertNotIn("OK · Sprachmodelle laden", result.stdout)
+        self.assertIn("Beim ersten Start", result.stdout)
+        self.assertIn("Fertig.", result.stdout)
+        log = (self.data / "meeting2txt/install.log").read_text()
+        self.assertIn("Installation gestartet", log)
+        self.assertIn("Audio und Python prüfen", log)
+        self.assertTrue((self.data / "meeting2txt/app/install.sh").exists())
+        self.assertTrue(os.access(self.data / "meeting2txt/app/install.sh", os.X_OK))
+        self.assertTrue(os.access(self.data / "meeting2txt/app/uninstall.sh", os.X_OK))
+        self.assertTrue((self.home / ".local/bin/meeting2txt").is_symlink())
+        check = self.run_installer("--check")
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn("OK · WhisperX-Laufzeitumgebung", check.stdout)
+        self.assertNotIn("\x1b[", result.stdout)
+
+    def test_terminal_uses_colors_and_leaves_cursor_at_bottom(self):
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        env = {key: value for key, value in self.env.items() if key != "NO_COLOR"}
+        env["TERM"] = "xterm"
+        try:
+            process = subprocess.Popen(["bash", str(INSTALLER)], env=env, stdin=slave,
+                                       stdout=slave, stderr=slave)
+            os.close(slave)
+            output = bytearray()
+            while True:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output.extend(chunk)
+            self.assertEqual(process.wait(timeout=15), 0, output.decode(errors="replace"))
+            self.assertIn(b"\x1b[32m", output)
+            self.assertNotIn(b"\x1b[6;30r", output)
+            self.assertNotIn(b"\x1b[5;1H", output)
+            self.assertIn(b"[8/8]", output)
+        finally:
+            os.close(master)
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+    def test_failed_download_keeps_log_and_reports_error(self):
+        self.env["M2T_FAKE_FAIL"] = "whisperx"
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
+        self.assertIn("FEHLER · WhisperX installieren fehlgeschlagen", result.stderr)
+        self.assertIn("Simulierter Paketfehler", result.stderr)
+        self.assertNotIn("Fertig.", result.stdout)
+        self.assertIn("Simulierter Paketfehler", (self.data / "meeting2txt/install.log").read_text())
+
+    def test_missing_encoder_is_installed_before_continuing(self):
+        repaired = self.root / "ffmpeg-repaired"
+        sudo_log = self.root / "sudo.log"
+        self.env.update(M2T_FAKE_MISSING_CODEC="1", M2T_FAKE_REPAIRED_FILE=str(repaired),
+                        M2T_FAKE_SUDO_LOG=str(sudo_log))
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(repaired.exists())
+        self.assertIn("libavcodec-extra", sudo_log.read_text())
+        self.assertIn("[8/8] ● OK · Start und Diagnose", result.stdout)
+
+    def test_unsupported_python_reports_found_version_and_distribution(self):
+        apt_cache = self.bin / "apt-cache"
+        apt_cache.write_text("#!/bin/sh\nexit 1\n")
+        apt_cache.chmod(0o755)
+        self.env["M2T_FAKE_OLD_PYTHON"] = "1"
+        curl = self.bin / "curl"
+        curl.write_text("#!/bin/sh\necho 'Simulierter Downloadfehler' >&2\nexit 1\n")
+        curl.chmod(0o755)
+        self.env["M2T_FAKE_SUDO_LOG"] = str(self.root / "sudo.log")
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Python 3.9.0", result.stderr)
+        self.assertIn("Distribution:", result.stderr)
+        self.assertIn("command -v python3", result.stderr)
+        log = (self.data / "meeting2txt/install.log").read_text()
+        self.assertIn("Python 3.9.0", log)
+        self.assertIn("FEHLER · Audio und Python prüfen", log)
+
+    def test_managed_python_fallback(self):
+        (self.bin / "apt-cache").write_text("#!/bin/sh\nexit 1\n")
+        (self.bin / "apt-cache").chmod(0o755)
+        self.env.update(M2T_FAKE_OLD_PYTHON="1", M2T_FAKE_SUDO_LOG=str(self.root / "sudo.log"))
+        curl = self.bin / "curl"
+        curl.write_text("""#!/bin/sh
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = -o ]; then shift; output=$1; fi
+    shift
+done
+cat > "$output" <<'SCRIPT'
+#!/bin/sh
+mkdir -p "$UV_UNMANAGED_INSTALL"
+cat > "$UV_UNMANAGED_INSTALL/uv" <<'UV'
+#!/bin/sh
+if [ "$1" = python ] && [ "$2" = install ]; then
+    mkdir -p "$UV_PYTHON_BIN_DIR"
+    cp "$M2T_FAKE_GOOD_PYTHON" "$UV_PYTHON_BIN_DIR/python3.12"
+elif [ "$1" = venv ]; then
+    while [ "$#" -gt 1 ]; do shift; done
+    mkdir -p "$1/bin"
+    cp "$M2T_FAKE_GOOD_PYTHON" "$1/bin/python"
+else exit 1; fi
+UV
+chmod +x "$UV_UNMANAGED_INSTALL/uv"
+SCRIPT
+""")
+        curl.chmod(0o755)
+        good = self.root / "good-python"
+        good.write_text((self.bin / "python3.13").read_text())
+        good.chmod(0o755)
+        self.env["M2T_FAKE_GOOD_PYTHON"] = str(good)
+        # The regular fake Python reads this variable; the managed copy must ignore it.
+        good.write_text(good.read_text().replace('"${M2T_FAKE_OLD_PYTHON:-}"', '"${M2T_FAKE_MANAGED_OLD:-}"'))
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Python 3.12 wird im Benutzerverzeichnis installiert", result.stdout)
+        self.assertTrue((self.data / "meeting2txt/python-bin/python3.12").exists())
+        self.assertIn("[8/8] ● OK · Start und Diagnose", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

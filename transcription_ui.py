@@ -1,0 +1,592 @@
+"""Nonmodal transcript window. Only the worker interpreter needs the speech models."""
+import importlib.util
+import json
+import os
+import shutil
+import sys
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from PySide6.QtCore import QElapsedTimer, QProcess, QProcessEnvironment, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
+    QPlainTextEdit, QProgressBar, QVBoxLayout,
+)
+from cyber_button import CyberButton as QPushButton
+
+from recording import Recording
+from settings_dialog import SettingsDialog
+from model_cache import set_cache_environment
+from speaker_names import (SPEAKER_LABEL, apply_names, load_assignments, named_srt_path,
+                           names_path, save_assignments, saved_names)
+from transcribe_worker import EVENT_PREFIX, request_for, source_details
+from transcripts import export_result, load_result, render_result, source_fingerprint
+
+FORMATS = {
+    "Lesbarer Text (*.txt)": ("txt", ".txt"),
+    "SRT-Untertitel (*.srt)": ("srt", ".srt"),
+    "WebVTT-Untertitel (*.vtt)": ("vtt", ".vtt"),
+    "Audacity-Textmarken (*.txt)": ("audacity", ".txt"),
+}
+RESULT_ERRORS = (ValueError, OSError, RuntimeError)
+
+
+def python_for_whisperx(settings):
+    configured = os.environ.get("MEETING2TXT_WHISPERX_PYTHON")
+    if configured:
+        return Path(configured).expanduser()
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    local = data_home / "meeting2txt" / "whisperx-env" / "bin" / "python"
+    if local.is_file():
+        return local
+    command = shutil.which("whisperx")
+    if command:
+        python = Path(command).resolve().with_name("python")
+        if python.is_file():
+            return python
+    if importlib.util.find_spec("whisperx"):
+        return Path(sys.executable)
+    return None
+
+
+def text_label(text):
+    label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return label
+
+
+class TranscriptDialog(QDialog):
+    busy_changed = Signal()
+
+    def __init__(self, source, settings, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle("Transkript · meeting2txt")
+        self.resize(720, 565)
+        self.source, self.settings = source, settings
+        self.paths, self.files = source_details(source)
+        self.process = None
+        self.results = {}
+        self.assignments = load_assignments(self.files)
+        self.speaker_boxes = {}
+        self.file_tasks = deque()
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="transcript-files")
+        self.file_timer = QTimer(self)
+        self.file_timer.setInterval(40)
+        self.file_timer.timeout.connect(self.collect_files)
+        self.finished.connect(self.stop_file_tasks)
+        self.finished.connect(self.stop_model_check)
+        self.diagnostic = ""
+        self.worker_error = ""
+        self.cancelled = False
+        self.requested_speakers = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(10)
+        title = (source.title or source.stamp) if isinstance(source, Recording) else source.name
+        heading = text_label(title)
+        heading.setObjectName("heading")
+        layout.addWidget(heading)
+        detail = ("Mikrofon und Gesprächston" if isinstance(source, Recording) else "Importierte Audiodatei")
+        origin = text_label(f"{detail} · Deutsch · lokale Verarbeitung")
+        origin.setToolTip("\n".join(map(str, self.paths)))
+        layout.addWidget(origin)
+
+        options = QHBoxLayout()
+        self.speakers = QCheckBox("Sprecher unterscheiden")
+        self.speakers.setToolTip(
+            "Optional: Benötigt das lokal installierte pyannote-Sprechermodell. "
+            "Für dessen Download sind ein Hugging-Face-Konto, die Annahme der Modellbedingungen "
+            "und ein persönlicher Zugriffstoken erforderlich. Die normale Transkription benötigt keinen Token.")
+        self.speakers.toggled.connect(self.controls)
+        options.addWidget(self.speakers)
+        options.addStretch()
+        self.speaker_setup_button = QPushButton("Modell einrichten …")
+        self.speaker_setup_button.clicked.connect(self.setup_speaker_model)
+        options.addWidget(self.speaker_setup_button)
+        layout.addLayout(options)
+        self.model_status = QLabel("Modelle werden geprüft …")
+        self.model_status.setWordWrap(True)
+        self.model_status.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(self.model_status)
+        self.model_check = None
+        actions = QHBoxLayout()
+        self.run_button = QPushButton("Transkribieren")
+        self.run_button.setObjectName("record")
+        self.run_button.clicked.connect(self.run)
+        self.cancel_button = QPushButton("Abbrechen")
+        self.cancel_button.clicked.connect(self.cancel)
+        actions.addWidget(self.run_button)
+        actions.addWidget(self.cancel_button)
+        actions.addStretch()
+        self.elapsed = QElapsedTimer()
+        self.elapsed_label = text_label("")
+        self.elapsed_timer = QTimer(self)
+        self.elapsed_timer.setInterval(1000)
+        self.elapsed_timer.timeout.connect(self.show_elapsed)
+        actions.addWidget(self.elapsed_label)
+        layout.addLayout(actions)
+        progress_row = QHBoxLayout()
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setAccessibleName("Fortschritt der aktuellen Phase")
+        self.progress_bar.hide()
+        progress_row.addWidget(self.progress_bar, 1)
+        self.cpu_label = text_label("")
+        progress_row.addWidget(self.cpu_label)
+        layout.addLayout(progress_row)
+        self.cpu_sample = None
+        self.job_status = text_label("")
+        layout.addWidget(self.job_status)
+
+        self.variant = QComboBox()
+        self.variant.setMinimumHeight(32)
+        self.variant.setAccessibleName("Transkriptfassung")
+        self.variant.currentIndexChanged.connect(self.show_variant)
+        layout.addWidget(self.variant)
+        self.speaker_panel = QVBoxLayout()
+        layout.addLayout(self.speaker_panel)
+        self.draft_label = text_label("Vorläufiger Text")
+        self.draft_label.hide()
+        layout.addWidget(self.draft_label)
+        self.preview = QPlainTextEdit()
+        self.preview.setReadOnly(True)
+        self.preview.setAccessibleName("Transkriptvorschau")
+        self.preview.setPlaceholderText("Hier erscheint der Text mit Zeitstempeln.")
+        layout.addWidget(self.preview, 1)
+        bottom = QHBoxLayout()
+        self.open_button = QPushButton("SRT öffnen")
+        self.open_button.clicked.connect(self.open_srt)
+        self.export_button = QPushButton("Exportieren …")
+        self.export_button.clicked.connect(self.export)
+        bottom.addWidget(self.open_button)
+        bottom.addWidget(self.export_button)
+        bottom.addStretch()
+        layout.addLayout(bottom)
+        self.job_status.setText("Gespeicherte Transkripte werden geprüft …")
+        self.reload_results(prefer_speakers=True, finished=self.initial_results, verify_audio=True)
+        self.check_models()
+
+    def check_models(self):
+        python = python_for_whisperx(self.settings)
+        if self.model_check:
+            self.stop_model_check()
+        if not python or not python.is_file():
+            self.model_status.setText(
+                '<span style="color:#d8483a">●</span> Basismodell: Umgebung fehlt'
+                ' &nbsp;·&nbsp; <span style="color:#d8483a">●</span> Sprechermodell: Umgebung fehlt')
+            return
+        self.model_status.setText("Basismodell und Sprechermodell werden geprüft …")
+        process = QProcess(self)
+        self.model_check = process
+        check_env = QProcessEnvironment.systemEnvironment()
+        set_cache_environment(self.settings, check_env)
+        process.setProcessEnvironment(check_env)
+        process.finished.connect(lambda *_: self.models_checked(process))
+        process.start(str(python), [str(Path(__file__).with_name("model_status.py"))])
+
+    def stop_model_check(self, *_):
+        process = self.model_check
+        self.model_check = None
+        if process:
+            process.finished.disconnect()
+            if process.state() != QProcess.ProcessState.NotRunning:
+                process.kill()
+                process.waitForFinished(1500)
+            process.deleteLater()
+
+    def models_checked(self, process):
+        if process is not self.model_check:
+            return
+        self.model_check = None
+        try:
+            data = json.loads(bytes(process.readAllStandardOutput()))
+            parts = []
+            for key, name in (("base", "Basismodell"), ("speaker", "Sprechermodell")):
+                item = data[key]
+                color = "#2ea65a" if item["ready"] else "#d8483a"
+                parts.append(f'<span style="color:{color}">●</span> {name}: '
+                             f"{'vorhanden' if item['ready'] else 'fehlt oder unvollständig'}")
+            self.model_status.setText(" &nbsp;·&nbsp; ".join(parts))
+            self.model_status.setToolTip("\n".join(f"{key}: {data[key]['detail']}" for key in ("base", "speaker")))
+        except (ValueError, KeyError, TypeError):
+            self.model_status.setText("Modellstatus konnte nicht geprüft werden.")
+        process.deleteLater()
+
+    def initial_results(self, error):
+        self.speakers.setChecked(True in self.results)
+        if not error:
+            self.job_status.setText("Gespeichertes Transkript geladen." if self.results else "Bereit zur Transkription.")
+
+    def queue_files(self, action, finished):
+        # Fingerprinting a large import on a network drive must not stall the recorder.
+        self.file_tasks.append((self.executor.submit(action), finished))
+        self.file_timer.start()
+        self.controls()
+
+    def collect_files(self):
+        while self.file_tasks and self.file_tasks[0][0].done():
+            future, finished = self.file_tasks.popleft()
+            try:
+                result = future.result()
+            except Exception as error:
+                finished(None, str(error) or type(error).__name__)
+            else:
+                finished(result, "")
+        if not self.file_tasks:
+            self.file_timer.stop()
+        self.controls()
+
+    def stop_file_tasks(self, *_):
+        self.file_timer.stop()
+        self.file_tasks.clear()
+        self.executor.shutdown(wait=False)
+
+    def controls(self, *_):
+        busy = self.process is not None
+        has_base = False in self.results
+        wanted = self.speakers.isChecked()
+        self.run_button.setText("Sprecher zuordnen" if has_base and wanted else "Transkribieren")
+        self.run_button.setEnabled(not busy and not self.file_tasks and wanted not in self.results)
+        self.cancel_button.setVisible(busy)
+        self.cancel_button.setEnabled(busy and not self.cancelled)
+        self.speakers.setEnabled(not busy and not self.file_tasks)
+        interpreter = python_for_whisperx(self.settings)
+        self.speaker_setup_button.setEnabled(not busy and not self.file_tasks)
+        self.open_button.setEnabled(bool(self.results) and not self.file_tasks)
+        self.export_button.setEnabled(bool(self.results) and not self.file_tasks)
+
+    def read_results(self, verify_audio=False):
+        results = {}
+        error = ""
+        try:
+            fingerprint = None
+            if verify_audio and self.files.base_json.is_file():
+                fingerprint = source_fingerprint(self.paths, refresh=True)
+            base = load_result(self.files, self.paths, verified_sources=fingerprint)
+            if base is not None:
+                results[False] = base
+                enriched = load_result(self.files, self.paths, speakers=True, verified_sources=fingerprint)
+                if enriched is not None:
+                    results[True] = enriched
+        except RESULT_ERRORS as exc:
+            error = str(exc)
+        return results, error
+
+    def reload_results(self, prefer_speakers=False, finished=None, verify_audio=False):
+        def display(payload, error):
+            self.results, issue = payload if payload is not None else ({}, error)
+            self.variant.blockSignals(True)
+            self.variant.clear()
+            for enriched in self.results:
+                self.variant.addItem("Mit Sprecherzuordnung" if enriched else "Basistranskript", enriched)
+            self.variant.setCurrentIndex(1 if prefer_speakers and True in self.results else 0)
+            self.variant.blockSignals(False)
+            self.variant.setVisible(bool(self.results))
+            self.show_variant()
+            if issue:
+                self.job_status.setText(f"Transkript konnte nicht geladen werden. {issue}")
+            if finished:
+                finished(issue)
+        self.queue_files(lambda: self.read_results(verify_audio), display)
+
+    def show_variant(self, *_):
+        self.draft_label.hide()
+        enriched = self.variant.currentData()
+        self.update_speaker_choices()
+        if enriched is None:
+            self.preview.clear()
+        else:
+            text = render_result(self.display_result(self.results[enriched]), "txt")
+            self.preview.setPlainText(text.rstrip() or "Keine Sprache erkannt.")
+
+    def display_result(self, result):
+        return apply_names(result, self.assignments) if self.variant.currentData() else result
+
+    def update_speaker_choices(self):
+        while self.speaker_panel.count():
+            item = self.speaker_panel.takeAt(0)
+            row = item.layout()
+            if row:
+                while row.count():
+                    child = row.takeAt(0)
+                    if child.widget():
+                        child.widget().deleteLater()
+        self.speaker_boxes.clear()
+        if self.variant.currentData() is not True or True not in self.results:
+            return
+        speakers = sorted({part["speaker"] for part in self.results[True]
+                           if SPEAKER_LABEL.fullmatch(part["speaker"])},
+                          key=lambda name: int(name.split()[1]))
+        options = saved_names(self.settings)
+        for speaker in speakers:
+            row = QHBoxLayout()
+            label = text_label(speaker)
+            label.setMinimumWidth(100)
+            row.addWidget(label)
+            combo = QComboBox()
+            combo.addItem(speaker, "")
+            for name in options:
+                combo.addItem(name, name)
+            assigned = self.assignments.get(speaker, "")
+            if assigned and assigned not in options:
+                combo.addItem(assigned, assigned)
+            combo.setCurrentIndex(max(0, combo.findData(assigned)))
+            combo.currentIndexChanged.connect(
+                lambda _, speaker=speaker, combo=combo: self.assign_name(speaker, combo.currentData()))
+            combo.setAccessibleName(f"Name für {speaker}")
+            row.addWidget(combo, 1)
+            self.speaker_panel.addLayout(row)
+            self.speaker_boxes[speaker] = combo
+
+    def assign_name(self, speaker, name):
+        updated = dict(self.assignments)
+        if name:
+            updated[speaker] = name
+        else:
+            updated.pop(speaker, None)
+        try:
+            save_assignments(self.files, updated)
+            if updated:
+                export_result(named_srt_path(self.files),
+                              apply_names(self.results[True], updated), "srt", overwrite=True)
+        except OSError as error:
+            self.job_status.setText(str(error))
+            return
+        self.assignments = updated
+        self.preview.setPlainText(render_result(self.display_result(self.results[True]), "txt").rstrip())
+
+    def show_elapsed(self):
+        minutes, seconds = divmod(self.elapsed.elapsed() // 1000, 60)
+        self.elapsed_label.setText(f"Laufzeit {minutes}:{seconds:02d}")
+        try:
+            with open("/proc/stat", encoding="ascii") as stat:
+                values = [int(value) for value in stat.readline().split()[1:]]
+            total = sum(values)
+            idle = values[3] + values[4]
+            if self.cpu_sample:
+                previous_total, previous_idle = self.cpu_sample
+                delta = total - previous_total
+                if delta > 0:
+                    self.cpu_label.setText(f"CPU gesamt {round(100 * (1 - (idle - previous_idle) / delta))} %")
+            self.cpu_sample = total, idle
+        except (OSError, ValueError, IndexError):
+            self.cpu_label.setText("")
+
+    def setup_speaker_model(self):
+        dialog = SettingsDialog(self.settings, self, section="Modelle")
+        saved = dialog.exec()
+        if saved:
+            self.update_speaker_choices()
+        if dialog.model_setup_done:
+            self.job_status.setText("Sprechermodell ist bereit. Sprecherzuordnung kann gestartet werden.")
+            self.check_models()
+
+    def run(self):
+        if self.process or self.file_tasks:
+            return
+        python = python_for_whisperx(self.settings)
+        if not python or not python.is_file() or not os.access(python, os.X_OK):
+            if os.environ.get("MEETING2TXT_WHISPERX_PYTHON"):
+                self.job_status.setText("MEETING2TXT_WHISPERX_PYTHON verweist auf keinen ausführbaren Python-Interpreter.")
+                return
+            self.job_status.setText("WhisperX-Umgebung fehlt. Bitte die Installation erneut ausführen.")
+            return
+        process = QProcess(self)
+        self.process = process
+        self.cancelled = False
+        self.requested_speakers = self.speakers.isChecked()
+        self.diagnostic = self.worker_error = ""
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONIOENCODING", "utf-8")
+        set_cache_environment(self.settings, env)
+        process.setProcessEnvironment(env)
+        process.readyReadStandardOutput.connect(self.read_events)
+        process.readyReadStandardError.connect(self.read_errors)
+        process.finished.connect(self.finished_job)
+        process.errorOccurred.connect(self.process_error)
+        args = ["-u", str(Path(__file__).with_name("transcribe_worker.py").absolute())]
+        if self.requested_speakers:
+            args.append("--speakers")
+        args.append(request_for(self.source))
+        self.job_status.setText("Lokaler Auftrag startet …")
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setFormat("Vorbereitung …")
+        self.progress_bar.show()
+        self.cpu_sample = None
+        self.elapsed.start()
+        self.show_elapsed()
+        self.elapsed_timer.start()
+        self.controls()
+        self.busy_changed.emit()
+        process.start(str(python), args)
+
+    def read_events(self):
+        while self.process and self.process.canReadLine():
+            line = bytes(self.process.readLine()).decode("utf-8", errors="replace").strip()
+            if not line.startswith(EVENT_PREFIX):
+                continue
+            event = json.loads(line.removeprefix(EVENT_PREFIX))
+            if event["event"] == "percentage":
+                phase = event["text"]["phase"]
+                value = max(0, min(100, int(event["text"]["value"])))
+                self.progress_bar.setRange(0, 100)
+                self.progress_bar.setValue(value)
+                self.progress_bar.setFormat(f"{phase} {value} %")
+                continue
+            if event["event"] == "partial":
+                if not self.cancelled and not self.results:
+                    self.draft_label.show()
+                    self.preview.appendPlainText(event["text"])
+                continue
+            if event["event"] == "base":
+                self.reload_results()
+            elif event["event"] == "error":
+                self.worker_error = event["text"]
+            elif event["event"] == "progress":
+                self.progress_bar.setRange(0, 0)
+                self.progress_bar.setFormat(event["text"])
+            self.job_status.setText(event["text"])
+
+    def read_errors(self):
+        if self.process:
+            new = bytes(self.process.readAllStandardError()).decode("utf-8", errors="replace")
+            self.diagnostic = (self.diagnostic + new)[-4000:]
+
+    def process_error(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.worker_error = "WhisperX-Python konnte nicht gestartet werden. Bitte die Umgebung prüfen."
+            self.finished_job(-1)
+
+    def finished_job(self, code, *_):
+        if not self.process:
+            return
+        self.read_events()
+        self.read_errors()
+        self.elapsed_timer.stop()
+        self.elapsed_label.clear()
+        self.cpu_label.clear()
+        self.cpu_sample = None
+        process, self.process = self.process, None
+        process.deleteLater()
+        self.reload_results(prefer_speakers=self.requested_speakers,
+                            finished=lambda issue: self.job_result(code, issue))
+        self.busy_changed.emit()
+
+    def job_result(self, code, issue):
+        if not code and not self.cancelled and self.requested_speakers in self.results:
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(100)
+            self.progress_bar.setFormat("Abgeschlossen 100 %")
+        else:
+            self.progress_bar.hide()
+        if self.cancelled:
+            message = "Auftrag abgebrochen."
+        elif code or self.requested_speakers not in self.results:
+            detail = self.worker_error or issue or self.diagnostic.strip()[-800:] or f"Worker-Endecode {code}."
+            message = f"Auftrag fehlgeschlagen. {detail}"
+        else:
+            path = self.selected_srt()
+            message = f"SRT gespeichert: {path.name}" if self.results[self.variant.currentData()] else "Keine Sprache erkannt."
+        if (self.cancelled or code) and False in self.results:
+            message += " Das Basistranskript ist verfügbar."
+        if "speaker-diarization-community-1 fehlt im lokalen Modellcache" in message:
+            message += " Über „Modell einrichten …“ gelangen Sie zur Einrichtung in den Einstellungen."
+        self.job_status.setText(message)
+
+    def cancel(self):
+        if self.process:
+            self.cancelled = True
+            process = self.process
+            process.terminate()
+            QTimer.singleShot(1800, self, lambda: process.kill() if self.process is process else None)
+            self.job_status.setText("Auftrag wird beendet …")
+            self.controls()
+
+    def selected_srt(self):
+        if self.variant.currentData() and self.assignments:
+            return named_srt_path(self.files)
+        return self.files.speakers_srt if self.variant.currentData() else self.files.base_srt
+
+    def current_result(self, enriched):
+        # An external editor or another recorder may have replaced a source since opening.
+        fingerprint = source_fingerprint(self.paths, refresh=True)
+        result = load_result(self.files, self.paths, speakers=enriched, verified_sources=fingerprint)
+        if result is None:
+            raise ValueError("Die Aufnahme hat sich geändert. Bitte erneut transkribieren.")
+        return result
+
+    def open_srt(self):
+        enriched, srt = bool(self.variant.currentData()), self.selected_srt()
+        def open_checked(_, error):
+            if error:
+                self.job_status.setText(error)
+                self.reload_results()
+            elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(srt))):
+                self.job_status.setText(f"SRT konnte nicht geöffnet werden: {srt}")
+        def prepare():
+            result = self.current_result(enriched)
+            if enriched and self.assignments:
+                export_result(srt, apply_names(result, self.assignments), "srt", overwrite=True)
+        self.queue_files(prepare, open_checked)
+
+    def export(self):
+        choice, selected = QFileDialog.getSaveFileName(
+            self, "Transkript exportieren", str(self.paths[0].parent / self.suggested_name()),
+            ";;".join(FORMATS), options=QFileDialog.Option.DontConfirmOverwrite)
+        if not choice:
+            return
+        fmt, suffix = FORMATS.get(selected, FORMATS["Lesbarer Text (*.txt)"])
+        target = Path(choice)
+        if target.suffix.lower() != suffix:
+            target = target.with_name(target.name + suffix)
+        try:
+            protected = [*self.paths, self.files.base_json, self.files.speakers_json,
+                         self.files.base_srt, self.files.speakers_srt,
+                         self.files.base_txt, self.files.speakers_txt, names_path(self.files),
+                         named_srt_path(self.files)]
+            if target.resolve() in (p.resolve() for p in protected):
+                raise ValueError("Dieser Dateiname gehört zur Aufnahme. Bitte einen anderen Exportnamen wählen.")
+            exists = target.exists()
+            if exists and QMessageBox.question(self, "Datei ersetzen?", f"{target.name} ersetzen?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                return
+        except RESULT_ERRORS as error:
+            self.job_status.setText(str(error))
+            return
+        enriched = bool(self.variant.currentData())
+        mapping = dict(self.assignments) if enriched else {}
+        def write():
+            export_result(target, apply_names(self.current_result(enriched), mapping), fmt, overwrite=exists)
+        def written(_, error):
+            self.job_status.setText(error or f"Export gespeichert: {target}")
+            if error:
+                self.reload_results()
+        self.queue_files(write, written)
+
+    def suggested_name(self):
+        if isinstance(self.source, Recording):
+            name = self.source.stem
+        else:
+            name = self.source.stem
+        return name + (" – Sprecher" if self.variant.currentData() else " – Transkript")
+
+    def reject(self):
+        if self.process:
+            decision = QMessageBox.question(self, "Laufenden Auftrag abbrechen?",
+                "Der Auftrag läuft noch. Abbrechen und das Transkriptfenster schließen?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if decision != QMessageBox.StandardButton.Yes:
+                return
+            process = self.process
+            self.cancel()
+            if not process.waitForFinished(1800):
+                process.kill()
+                process.waitForFinished(1500)
+        super().reject()

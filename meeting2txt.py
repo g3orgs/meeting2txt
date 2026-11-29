@@ -1,0 +1,593 @@
+"""meeting2txt desktop recorder. Start with bash start.sh."""
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, Qt, QTimer
+from PySide6.QtGui import QFont, QIcon
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
+    QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
+    QProgressBar, QScrollArea, QVBoxLayout, QWidget,
+)
+from cyber_button import CyberButton as QPushButton
+
+from audio import Audio, RATE, sources
+from recording import Recording, TRACKS, recordings
+from project_file import ensure_project
+from audio_formats import selected_format, selected_quality
+from transcribe_worker import AUDIO_EXTENSIONS
+from transcription_ui import TranscriptDialog
+from transcription_ui import python_for_whisperx
+from settings_dialog import SettingsDialog
+from app_theme import apply_theme, COLORS, theme_name
+from base_model_setup_dialog import BaseModelSetupDialog
+from model_cache import configured_cache, default_cache, set_cache_environment
+
+
+def label(text, name=""):
+    widget = QLabel(text)
+    widget.setObjectName(name)
+    return widget
+
+
+def button(text, action):
+    widget = QPushButton(text)
+    widget.clicked.connect(action)
+    return widget
+
+
+class Source(QWidget):
+    def __init__(self, title):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(label(title, "section"))
+        self.combo = QComboBox()
+        self.combo.setMinimumHeight(34)
+        self.combo.setAccessibleName(title)
+        layout.addWidget(self.combo)
+        row = QHBoxLayout()
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 60)
+        self.bar.setFixedHeight(9)
+        self.bar.setTextVisible(False)
+        self.bar.setAccessibleName("Spitzenpegel " + title)
+        row.addWidget(self.bar)
+        self.db = label("", "subtle")
+        self.db.setFixedWidth(84)
+        self.db.setAlignment(Qt.AlignmentFlag.AlignRight)
+        row.addWidget(self.db)
+        layout.addLayout(row)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        self.peak = -60
+        self.bar_color = None
+        self.appearance = theme_name(QSettings("meeting2txt", "recorder"))
+        self.display(-60)
+
+    def display(self, db):
+        self.bar.setValue(round(60 + db))
+        color = "#db5b51" if db > -1 else "#d49b35" if db > -9 else "#2c9d8d"
+        appearance = self.appearance
+        key = color, appearance
+        if key != self.bar_color:
+            self.bar_color = key
+            track = COLORS[appearance]["track"]
+            self.bar.setStyleSheet(f"QProgressBar {{background:{track};border:0;border-radius:4px;}}"
+                                   f"QProgressBar::chunk {{background:{color};border-radius:4px;}}")
+        self.db.setText(f"{db:.0f} dBFS" if db > -60 else "≤ −60 dBFS")
+
+    def populate(self, choices, default):
+        previous = self.combo.currentData()
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        for key, description in choices.items():
+            self.combo.addItem(description + (" (System)" if key == default else ""), key)
+        self.combo.setCurrentIndex(max(0, self.combo.findData(previous if previous in choices else default)))
+        self.combo.blockSignals(False)
+
+
+class Window(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("meeting2txt")
+        screen = QApplication.primaryScreen()
+        available = screen.availableGeometry() if screen else None
+        self.resize(740, min(760, max(600, available.height() - 80)) if available else 760)
+        self.settings = QSettings("meeting2txt", "recorder")
+        self.temp = tempfile.TemporaryDirectory(prefix="meeting2txt-")
+        self.session = None
+        self.transcript_dialog = None
+        self.testing = False
+        self.probe_paths = None
+        self.closing = False
+        self.capture_error = ""
+        self.startup_check = None
+        self.audio = Audio(self)
+        self.player = QProcess(self)
+        self.player.setStandardOutputFile(QProcess.nullDevice())
+        self.player.finished.connect(self.playback_finished)
+        self.player.errorOccurred.connect(lambda _: self.status.setText("Abspielen fehlgeschlagen."))
+        body = QWidget()
+        self.setCentralWidget(body)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(24, 18, 24, 18)
+        layout.setSpacing(9)
+        top = QHBoxLayout()
+        top.addWidget(label("Meeting aufnehmen", "heading"))
+        top.addStretch()
+        self.settings_button = button("⚙", self.show_settings_menu)
+        settings_icon = QIcon.fromTheme("configure")
+        if not settings_icon.isNull():
+            self.settings_button.setIcon(settings_icon)
+            self.settings_button.setText("")
+        self.settings_button.setToolTip("Einstellungen")
+        self.settings_button.setAccessibleName("Einstellungen")
+        top.addWidget(self.settings_button)
+        layout.addLayout(top)
+        layout.addWidget(label("Projektordner"))
+        folder_row = QHBoxLayout()
+        self.folder = QLineEdit(self.settings.value("project", ""))
+        self.folder.setPlaceholderText("Projektordner auswählen …")
+        self.folder.setReadOnly(True)
+        folder_row.addWidget(self.folder)
+        self.choose = button("Ordner wählen …", self.pick_folder)
+        self.choose.setIcon(QIcon.fromTheme("document-open-folder"))
+        folder_row.addWidget(self.choose)
+        layout.addLayout(folder_row)
+        layout.addWidget(label("Meetingtitel"))
+        self.title = QLineEdit()
+        self.title.setPlaceholderText("Optional, z. B. Statusmeeting")
+        layout.addWidget(self.title)
+        source_row = QHBoxLayout()
+        source_row.setSpacing(18)
+        self.mic, self.output = Source("Mikrofon"), Source("Gesprächston")
+        self.output.setToolTip("Nimmt alle Programme auf, die über diesen Audioausgang spielen.")
+        for source in (self.mic, self.output):
+            source_row.addWidget(source, 1)
+            source.combo.currentIndexChanged.connect(self.preview)
+        layout.addLayout(source_row)
+        mute_row = QHBoxLayout()
+        self.mute_mic = QCheckBox("Mikrofon nicht aufnehmen")
+        self.mute_output = QCheckBox("Gesprächston nicht aufnehmen")
+        for widget in (self.mute_mic, self.mute_output):
+            mute_row.addWidget(widget)
+            widget.toggled.connect(self.controls)
+        mute_row.addStretch()
+        layout.addLayout(mute_row)
+        test_row = QHBoxLayout()
+        self.refresh = button("Quellen aktualisieren", self.load_sources)
+        self.probe = button("5 s Tonprobe", lambda: self.begin(True))
+        self.listen = [button("Mikro hören", lambda: self.play_probe(0)),
+                       button("Gespräch hören", lambda: self.play_probe(1))]
+        for widget in (self.refresh, self.probe, *self.listen):
+            test_row.addWidget(widget)
+        test_row.addStretch()
+        layout.addLayout(test_row)
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        layout.addWidget(line)
+        action_row = QHBoxLayout()
+        self.record = button("Aufnahme starten", self.toggle)
+        self.record.setObjectName("record")
+        action_row.addWidget(self.record)
+        self.clock = label("00:00:00")
+        action_row.addWidget(self.clock)
+        action_row.addStretch()
+        layout.addLayout(action_row)
+        self.status = label("", "subtle")
+        self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.status)
+        history_heading = QHBoxLayout()
+        history_heading.addWidget(label("Aufnahmen im Projekt", "section"))
+        history_heading.addStretch()
+        self.import_button = button("Audiodatei öffnen …", self.import_audio)
+        self.import_button.setIcon(QIcon.fromTheme("document-open"))
+        history_heading.addWidget(self.import_button)
+        self.import_project_button = button("Ins Projekt importieren …", self.import_into_project)
+        history_heading.addWidget(self.import_project_button)
+        layout.addLayout(history_heading)
+        self.history = QListWidget()
+        self.history.setMinimumHeight(75)
+        self.history.currentItemChanged.connect(self.controls)
+        layout.addWidget(self.history, 1)
+        history_row = QHBoxLayout()
+        self.transcribe_button = button("Transkribieren …", self.open_selected_transcript)
+        self.rename = button("Titel ändern …", self.rename_recording)
+        self.play_mic = button("Mikro abspielen", lambda: self.play_selected(0))
+        self.play_out = button("Gespräch abspielen", lambda: self.play_selected(1))
+        self.stop_play = button("Wiedergabe stoppen", self.stop_playback)
+        for widget in (self.transcribe_button, self.rename):
+            history_row.addWidget(widget)
+        history_row.addStretch()
+        layout.addLayout(history_row)
+        playback_row = QHBoxLayout()
+        for widget in (self.play_mic, self.play_out, self.stop_play):
+            playback_row.addWidget(widget)
+        playback_row.addStretch()
+        layout.addLayout(playback_row)
+        self.audio.meter.connect(self.collect_levels)
+        self.audio.saved.connect(self.finished)
+        self.audio.available.connect(self.controls)
+        self.audio.problem.connect(self.problem)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(100)
+        self.devices = QProcess(self)
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.insert("LC_ALL", "C")
+        self.devices.setProcessEnvironment(environment)
+        self.devices.readyReadStandardOutput.connect(self.device_events)
+        self.devices.start("pactl", ["subscribe"])
+        self.reload_history()
+        self.load_sources()
+        QTimer.singleShot(0, self.check_first_start_models)
+
+    def check_first_start_models(self):
+        if self.settings.value("models/base_prompt_shown", False, type=bool):
+            return
+        python = python_for_whisperx(self.settings)
+        if not python or not python.is_file():
+            return
+        process = QProcess(self)
+        self.startup_check = process
+        environment = QProcessEnvironment.systemEnvironment()
+        set_cache_environment(self.settings, environment)
+        process.setProcessEnvironment(environment)
+        process.finished.connect(lambda *_: self.first_start_models_checked(process))
+        process.start(str(python), [str(Path(__file__).with_name("model_status.py"))])
+
+    def first_start_models_checked(self, process):
+        if process is not self.startup_check:
+            return
+        self.startup_check = None
+        try:
+            ready = json.loads(bytes(process.readAllStandardOutput()))["base"]["ready"]
+        except (ValueError, KeyError, TypeError):
+            ready = True
+        process.deleteLater()
+        if ready or self.closing:
+            return
+        self.settings.setValue("models/base_prompt_shown", True)
+        self.settings.sync()
+        python = python_for_whisperx(self.settings)
+        cache = configured_cache(self.settings) or default_cache()
+        if BaseModelSetupDialog(python, self, cache_dir=cache).exec():
+            self.status.setText("Basismodelle sind bereit. Die lokale Transkription kann starten.")
+
+    def pick_folder(self):
+        directory = QFileDialog.getExistingDirectory(self, "Projektordner wählen", self.folder.text())
+        if directory:
+            try:
+                ensure_project(directory)
+            except (OSError, ValueError) as error:
+                self.status.setText(str(error))
+                return
+            self.folder.setText(directory)
+            self.settings.setValue("project", directory)
+            self.reload_history()
+            self.controls()
+
+    def reload_history(self, selected=None):
+        self.history.clear()
+        if self.folder.text():
+            try:
+                ensure_project(self.folder.text())
+                for entry in recordings(Path(self.folder.text())):
+                    day = entry.folder.parent.name if entry.folder.name == entry.stem else entry.folder.name
+                    item = QListWidgetItem(f"{day}   {entry.stamp[:8].replace('-', ':')}    "
+                                           + (entry.title or "Ohne Titel"))
+                    item.setData(Qt.ItemDataRole.UserRole, entry)
+                    item.setToolTip(str(entry.paths[0].parent))
+                    self.history.addItem(item)
+                    if entry == selected:
+                        self.history.setCurrentItem(item)
+            except (OSError, ValueError) as error:
+                self.status.setText(str(error))
+        if self.history.currentRow() < 0:
+            self.history.setCurrentRow(0)
+
+    def selected(self):
+        item = self.history.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def import_audio(self):
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "Audiodatei öffnen", self.settings.value("transcript/import_dir", self.folder.text()),
+            "Audio (*.flac *.wav *.ogg *.opus *.mp3 *.FLAC *.WAV *.OGG *.OPUS *.MP3);;Alle Dateien (*)")
+        if not filename:
+            return
+        path = Path(filename)
+        if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
+            self.status.setText("Bitte eine vorhandene FLAC-, WAV-, OGG-, MP3- oder Opus-Datei wählen.")
+            return
+        self.settings.setValue("transcript/import_dir", str(path.parent))
+        self.open_transcript(path)
+
+    def import_into_project(self):
+        if not self.folder.text():
+            self.status.setText("Bitte zuerst einen Projektordner wählen.")
+            return
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "Audiodatei ins Projekt importieren",
+            self.settings.value("transcript/import_dir", self.folder.text()),
+            "Audio (*.flac *.wav *.ogg *.opus *.mp3 *.FLAC *.WAV *.OGG *.OPUS *.MP3)")
+        if not filename:
+            return
+        source = Path(filename)
+        self.settings.setValue("transcript/import_dir", str(source.parent))
+        title, accepted = QInputDialog.getText(self, "Meetingtitel", "Titel für die importierte Aufnahme:",
+                                               text=source.stem)
+        if not accepted:
+            return
+        try:
+            entry = Recording.import_file(self.folder.text(), source, title)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            self.status.setText(f"Import fehlgeschlagen: {error}")
+            return
+        self.reload_history(entry)
+        self.status.setText(f"Importiert: {entry.folder.name}")
+
+    def open_selected_transcript(self):
+        if self.transcript_dialog and self.transcript_dialog.process:
+            self.open_transcript(self.transcript_dialog.source)
+        elif recording := self.selected():
+            self.open_transcript(recording)
+
+    def open_transcript(self, source):
+        active = self.transcript_dialog
+        if active and (active.source == source or active.process):
+            active.showNormal()
+            active.raise_()
+            active.activateWindow()
+            return
+        if active:
+            active.close()
+        dialog = TranscriptDialog(source, self.settings, self)
+        self.transcript_dialog = dialog
+        dialog.busy_changed.connect(self.controls)
+        dialog.finished.connect(lambda _: self.transcript_closed(dialog))
+        dialog.show()
+        self.controls()
+
+    def transcript_closed(self, dialog):
+        if dialog is self.transcript_dialog:
+            self.transcript_dialog = None
+            self.controls()
+
+    def show_settings_menu(self):
+        dialog = SettingsDialog(self.settings, self)
+        if dialog.exec():
+            apply_theme(self.settings)
+            for source in (self.mic, self.output):
+                source.appearance = theme_name(self.settings)
+                source.bar_color = None
+                source.display(source.peak)
+            if self.transcript_dialog:
+                self.transcript_dialog.update_speaker_choices()
+
+    def load_sources(self):
+        try:
+            mics, outputs, mic, monitor = sources()
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+            self.audio.close_capture()
+            self.status.setText(f"Audioquellen nicht verfügbar. {error}")
+            self.controls()
+            return
+        self.mic.populate(mics, mic)
+        self.output.populate(outputs, monitor)
+        self.preview()
+
+    def device_events(self):
+        removed = False
+        while self.devices.canReadLine():
+            event = bytes(self.devices.readLine())
+            if b"'remove' on source #" in event or b"'remove' on sink #" in event:
+                removed = True
+        if not removed:
+            return
+        try:
+            mics, outputs, _, _ = sources()
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+            mics, outputs = {}, {}
+        if self.mic.combo.currentData() not in mics or self.output.combo.currentData() not in outputs:
+            self.audio.close_capture()
+            self.audio.stop()
+            self.problem("Gewählte Audioquelle getrennt. Bitte Quellen aktualisieren.")
+
+    def preview(self):
+        self.probe_paths = None
+        self.stop_playback()
+        mic, monitor = self.mic.combo.currentData(), self.output.combo.currentData()
+        if mic and monitor:
+            self.status.setText("Pegelvorschau für die gewählten Quellen.")
+            self.audio.start_preview(mic, monitor)
+        else:
+            self.audio.close_capture()
+            self.status.setText("Mikrofon oder Audioausgang fehlt. Bitte Quellen aktualisieren.")
+        self.controls()
+
+    def collect_levels(self, mic, out):
+        for source, peak in ((self.mic, mic), (self.output, out)):
+            source.peak = max(source.peak, peak)
+
+    def tick(self):
+        for source in (self.mic, self.output):
+            source.display(source.peak)
+            source.peak = -60
+        if self.audio.writing:
+            seconds = self.audio.frames // RATE
+            self.clock.setText(f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}")
+            if self.testing and seconds >= 5:
+                self.stop_recording()
+
+    def controls(self, *_):
+        busy = self.session is not None
+        playing = self.player.state() != QProcess.ProcessState.NotRunning
+        for widget in (self.choose, self.title, self.refresh, self.mic.combo, self.output.combo,
+                       self.mute_mic, self.mute_output):
+            widget.setEnabled(not busy)
+        self.record.setText("Stopp" if busy else "Aufnahme starten")
+        self.record.setEnabled(self.audio.writing if busy else self.audio.ready and bool(self.folder.text())
+                               and not (self.mute_mic.isChecked() and self.mute_output.isChecked()))
+        self.probe.setEnabled(not busy and self.audio.ready)
+        for widget in self.listen:
+            widget.setEnabled(not busy and bool(self.probe_paths))
+        for widget, track in ((self.play_mic, "Mikro"), (self.play_out, "Gespräch")):
+            widget.setEnabled(not busy and bool(self.selected()) and track in self.selected().tracks)
+        dialog = self.transcript_dialog
+        working = dialog is not None and dialog.process is not None
+        self.rename.setEnabled(not busy and bool(self.selected()) and not (working and dialog.source == self.selected()))
+        self.transcribe_button.setText("Laufenden Auftrag anzeigen" if working else "Transkribieren …")
+        self.transcribe_button.setEnabled(working or bool(self.selected()))
+        self.import_button.setEnabled(not working)
+        self.stop_play.setEnabled(playing)
+
+    def toggle(self):
+        if self.session:
+            self.stop_recording()
+        else:
+            self.begin(False)
+
+    def begin(self, probe):
+        self.stop_playback()
+        entry = None
+        try:
+            if probe:
+                self.probe_paths = None
+                entry = Recording(Path(self.temp.name), "Probe", "")
+            else:
+                fmt = selected_format(self.settings)
+                tracks = tuple(track for track, muted in (
+                    ("Mikro", self.mute_mic.isChecked()), ("Gespräch", self.mute_output.isChecked()))
+                    if not muted)
+                entry = Recording.create(Path(self.folder.text()), self.title.text(),
+                                         fmt, selected_quality(self.settings, fmt), tracks)
+            self.audio.start(entry.paths, entry.tracks, entry.format, entry.metadata["quality"])
+        except (OSError, RuntimeError, ValueError) as error:
+            if entry and not probe:
+                for path in entry.paths:
+                    if path.exists() and not path.stat().st_size:
+                        path.unlink()
+            self.status.setText(str(error))
+            self.controls()
+            return
+        self.session, self.testing = entry, probe
+        self.capture_error = ""
+        self.clock.setText("00:00:00")
+        self.status.setText("Tonprobe läuft …" if probe else f"Aufnahme läuft in {entry.folder}")
+        self.controls()
+
+    def stop_recording(self):
+        self.audio.stop()
+        self.status.setText("Audiodateien werden abgeschlossen …")
+        self.controls()
+
+    def problem(self, message):
+        self.capture_error = message
+        self.status.setText(message)
+        self.controls()
+
+    def finished(self, ok, detail):
+        entry, self.session = self.session, None
+        valid = ok and all(p.is_file() and p.stat().st_size for p in entry.paths)
+        if valid and self.testing:
+            self.probe_paths = entry.paths
+            message = "Tonprobe bereit. Beide Spuren lassen sich einzeln anhören."
+        elif valid:
+            message = f"Gespeichert in {entry.folder}"
+        else:
+            message = f"Aufnahme unvollständig. {detail or entry.folder}"
+        if not self.testing:
+            self.reload_history(entry)
+        self.status.setText(" ".join(filter(None, (self.capture_error, message))))
+        self.controls()
+        if self.closing:
+            self.close()
+
+    def stop_playback(self):
+        if self.player.state() != QProcess.ProcessState.NotRunning:
+            self.player.kill()
+            self.player.waitForFinished(1000)
+
+    def play_probe(self, index):
+        if self.probe_paths:
+            self.play(self.probe_paths[index])
+
+    def play_selected(self, index):
+        if entry := self.selected():
+            track = TRACKS[index]
+            if track in entry.tracks:
+                self.play(entry.paths[entry.tracks.index(track)])
+
+    def play(self, path):
+        self.stop_playback()
+        self.player.start("ffplay", ["-loglevel", "error", "-nodisp", "-autoexit", str(path)])
+        self.status.setText(f"Wiedergabe · {path.name}")
+        self.controls()
+
+    def playback_finished(self, code, state):
+        if code and state == QProcess.ExitStatus.NormalExit:
+            self.status.setText(bytes(self.player.readAllStandardError()).decode(errors="replace"))
+        else:
+            self.status.setText("Wiedergabe beendet.")
+        self.controls()
+
+    def rename_recording(self):
+        entry = self.selected()
+        if entry:
+            title, accepted = QInputDialog.getText(self, "Aufnahme umbenennen", "Meetingtitel", text=entry.title)
+            if accepted:
+                self.stop_playback()
+                try:
+                    renamed = entry.renamed(title)
+                    if self.transcript_dialog and self.transcript_dialog.source == entry:
+                        self.transcript_dialog.close()
+                    self.reload_history(renamed)
+                except OSError as error:
+                    self.status.setText(f"Umbenennen fehlgeschlagen. {error}")
+
+    def closeEvent(self, event):
+        if self.startup_check:
+            process = self.startup_check
+            self.startup_check = None
+            process.finished.disconnect()
+            process.kill()
+            process.waitForFinished(1500)
+            process.deleteLater()
+        if self.transcript_dialog and not self.transcript_dialog.close():
+            event.ignore()
+            return
+        if self.session:
+            self.closing = True
+            self.stop_recording()
+            event.ignore()
+            return
+        self.stop_playback()
+        self.audio.close_capture()
+        self.devices.kill()
+        self.devices.waitForFinished(1000)
+        self.temp.cleanup()
+        event.accept()
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setFont(QFont("Noto Sans", 10))
+    apply_theme(QSettings("meeting2txt", "recorder"), app)
+    missing = [cmd for cmd in ("ffmpeg", "ffplay", "pactl") if not shutil.which(cmd)]
+    if missing:
+        QMessageBox.critical(None, "meeting2txt", "Bitte installieren: " + ", ".join(missing))
+        return 1
+    window = Window()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
