@@ -420,7 +420,8 @@ run_busy_stage "PySide6 installieren" "$gui_python" -m pip install -r "$app_dir/
 run_busy_stage "PyTorch CPU installieren" "$speech_python" -m pip install \
     --index-url https://download.pytorch.org/whl/cpu \
     torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0
-run_busy_stage "WhisperX installieren" "$speech_python" -m pip install whisperx==3.8.6
+run_busy_stage "WhisperX installieren" "$speech_python" -m pip install \
+    whisperx==3.8.6 transformers==4.57.6 tokenizers==0.22.1
 run_stage "Start und Diagnose" finish_installation
 printf '\n%sFertig.%s Start: %s\n' "$green" "$reset" "$launcher"
 status note "Beim ersten Start können die Basismodelle heruntergeladen werden."
