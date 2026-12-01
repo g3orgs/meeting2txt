@@ -4,6 +4,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from cpu_limits import limit_transcription
 
 from recording import Recording
 from transcripts import TranscriptFiles, export_result, load_result, render_result, save_result, source_fingerprint
@@ -88,9 +89,11 @@ def run(source, speakers):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--speakers", action="store_true")
+    parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("request")
     args = parser.parse_args()
     try:
+        limit_transcription(args.threads)
         run(source_from_request(args.request), args.speakers)
     except ModuleNotFoundError as error:
         notify("error", f"Der gewählten WhisperX-Umgebung fehlt das Python-Modul {error.name}.")

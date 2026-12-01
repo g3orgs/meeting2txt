@@ -8,6 +8,7 @@ from collections.abc import Callable
 from contextlib import contextmanager, redirect_stdout
 from itertools import groupby
 from pathlib import Path
+from cpu_limits import speech_threads
 
 Progress = Callable[[str], None]
 ASR_MODEL = "Systran/faster-whisper-small"
@@ -23,7 +24,7 @@ def _runtime():
     import torch
     import whisperx
 
-    torch.set_num_threads(min(4, os.cpu_count() or 1))
+    torch.set_num_threads(speech_threads())
     return whisperx
 
 
@@ -127,7 +128,7 @@ def transcribe(paths: list[Path], progress: Progress, *,
     snapshot = _cached_model(ASR_MODEL, ("model.bin", "tokenizer.json"))
     with _loading(f"Das Sprachmodell {ASR_MODEL}"):
         model = whisperx.load_model(snapshot, "cpu", language="de", compute_type="int8",
-                                    local_files_only=True, threads=min(4, os.cpu_count() or 1))
+                                    local_files_only=True, threads=speech_threads())
     transcripts = []
     for track, path in enumerate(paths):
         progress(f"{names[track]} · Sprache erkennen")

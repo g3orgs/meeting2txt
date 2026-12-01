@@ -12,10 +12,11 @@ from PySide6.QtCore import QElapsedTimer, QProcess, QProcessEnvironment, Qt, QTi
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
-    QPlainTextEdit, QProgressBar, QVBoxLayout,
+    QPlainTextEdit, QProgressBar, QSpinBox, QVBoxLayout,
 )
 from cyber_button import CyberButton as QPushButton
 
+from cpu_limits import max_transcription_threads
 from recording import Recording
 from redaction_dialog import RedactionDialog
 from settings_dialog import SettingsDialog
@@ -124,6 +125,17 @@ class TranscriptDialog(QDialog):
         self.cancel_button.clicked.connect(self.cancel)
         actions.addWidget(self.run_button)
         actions.addWidget(self.cancel_button)
+        cpu_option = QLabel("CPU-Threads")
+        self.cpu_threads = QSpinBox()
+        self.cpu_threads.setAccessibleName("CPU-Threads für die Transkription")
+        maximum = max_transcription_threads()
+        self.cpu_threads.setRange(1, maximum)
+        self.cpu_threads.setValue(self.settings.value("transcript/threads", min(4, maximum), type=int))
+        self.cpu_threads.setToolTip("Bei mehreren verfügbaren CPUs bleibt mindestens eine logische CPU "
+                                    "außerhalb des Transkriptionsauftrags.")
+        cpu_option.setBuddy(self.cpu_threads)
+        actions.addWidget(cpu_option)
+        actions.addWidget(self.cpu_threads)
         actions.addStretch()
         self.elapsed = QElapsedTimer()
         self.elapsed_label = text_label("")
@@ -260,6 +272,7 @@ class TranscriptDialog(QDialog):
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy and not self.cancelled)
         self.speakers.setEnabled(not busy and not self.file_tasks)
+        self.cpu_threads.setEnabled(not busy)
         interpreter = python_for_whisperx(self.settings)
         self.speaker_setup_button.setEnabled(not busy and not self.file_tasks)
         self.open_button.setEnabled(bool(self.results) and not self.file_tasks)
@@ -417,7 +430,10 @@ class TranscriptDialog(QDialog):
         process.readyReadStandardError.connect(self.read_errors)
         process.finished.connect(self.finished_job)
         process.errorOccurred.connect(self.process_error)
-        args = ["-u", str(Path(__file__).with_name("transcribe_worker.py").absolute())]
+        threads = self.cpu_threads.value()
+        self.settings.setValue("transcript/threads", threads)
+        args = ["-u", str(Path(__file__).with_name("transcribe_worker.py").absolute()),
+                "--threads", str(threads)]
         if self.requested_speakers:
             args.append("--speakers")
         args.append(request_for(self.source))
