@@ -1,6 +1,6 @@
 """Shared light and dark appearance for the desktop UI."""
 from pathlib import Path
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
 
@@ -32,6 +32,25 @@ def apply_theme(settings, app=None):
     name = theme_name(settings)
     app.setProperty("meeting2txt_theme", name)
     c = COLORS[name]
+    palette = app.palette()
+    for role, color in (
+        (QPalette.ColorRole.Window, c["bg"]),
+        (QPalette.ColorRole.WindowText, c["text"]),
+        (QPalette.ColorRole.Base, c["surface"]),
+        (QPalette.ColorRole.AlternateBase, c["hover"]),
+        (QPalette.ColorRole.Text, c["text"]),
+        (QPalette.ColorRole.Button, c["surface"]),
+        (QPalette.ColorRole.ButtonText, c["text"]),
+        (QPalette.ColorRole.PlaceholderText, c["muted"]),
+        (QPalette.ColorRole.Highlight, c["selected"]),
+        (QPalette.ColorRole.HighlightedText, c["selected_text"]),
+        (QPalette.ColorRole.Link, c["accent"]),
+        (QPalette.ColorRole.LinkVisited, c["accent"]),
+    ):
+        palette.setColor(role, QColor(color))
+    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.WindowText, QPalette.ColorRole.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(c["disabled_text"]))
+    app.setPalette(palette)
     app.setFont(QFont("DejaVu Sans Mono" if name == "cyberpunk" else "Noto Sans", 10))
     checkbox_border = "#ffffff" if name == "dark" else c["accent"] if name == "cyberpunk" else c["border"]
     check_icon = Path(__file__).with_name(
@@ -42,11 +61,16 @@ def apply_theme(settings, app=None):
         QLabel#heading { font-size: 25px; font-weight: 700; }
         QLabel#section { font-size: 16px; font-weight: 700; }
         QLabel#subtle { color: %(muted)s; }
-        QLineEdit, QPlainTextEdit, QComboBox, QListWidget, QTableWidget {
+        QLineEdit, QPlainTextEdit, QTextBrowser, QComboBox, QListWidget, QTableWidget {
             background: %(surface)s; color: %(text)s; border: 1px solid %(border)s;
             border-radius: %(radius)s; padding: 6px; selection-background-color: %(selected)s;
             selection-color: %(selected_text)s; }
         QPlainTextEdit, QTableWidget { padding: 8px; }
+        QComboBox QAbstractItemView { background: %(surface)s; color: %(text)s;
+            selection-background-color: %(selected)s; selection-color: %(selected_text)s; }
+        QToolButton#updateLink { color: %(accent)s; font-weight: bold; text-decoration: underline;
+            border: 1px solid transparent; padding: 2px 4px; }
+        QToolButton#updateLink:hover, QToolButton#updateLink:focus { border-color: %(accent)s; }
         QHeaderView::section { background: %(hover)s; color: %(text)s; padding: 6px;
             border: 0; border-bottom: 1px solid %(border)s; }
         QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid %(checkbox_border)s;

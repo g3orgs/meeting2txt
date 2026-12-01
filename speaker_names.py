@@ -5,7 +5,7 @@ from pathlib import Path
 
 from transcripts import _atomic_write, directory_lock
 
-VERSION = "0.3.11"
+VERSION = "0.3.12"
 SPEAKER_LABEL = re.compile(r"Sprecher [1-9][0-9]*\Z")
 
 

@@ -11,7 +11,7 @@ from PySide6.QtGui import QDesktopServices, QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
     QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-    QProgressBar, QScrollArea, QVBoxLayout, QWidget,
+    QProgressBar, QScrollArea, QToolButton, QVBoxLayout, QWidget,
 )
 from cyber_button import CyberButton as QPushButton
 
@@ -138,10 +138,12 @@ class Window(QMainWindow):
         version.setStyleSheet("font-size: 11px;")
         version_row = QHBoxLayout()
         version_row.addWidget(version)
-        self.update_link = QLabel('<a style="color: inherit" href="update">Neue Version verfügbar</a>')
-        self.update_link.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse |
-                                                 Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
-        self.update_link.linkActivated.connect(self.offer_update)
+        self.update_link = QToolButton()
+        self.update_link.setObjectName("updateLink")
+        self.update_link.setText("Neue Version verfügbar")
+        self.update_link.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.update_link.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_link.clicked.connect(self.offer_update)
         self.update_link.hide()
         version_row.addWidget(self.update_link)
         settings_column.addLayout(version_row)
@@ -259,7 +261,7 @@ class Window(QMainWindow):
         finally:
             process.deleteLater()
 
-    def offer_update(self, _link):
+    def offer_update(self):
         if self.session or (self.transcript_dialog and
                             (self.transcript_dialog.process or self.transcript_dialog.file_tasks)):
             self.status.setText("Bitte Aufnahme oder Transkriptionsauftrag vor dem Update beenden.")
