@@ -13,7 +13,14 @@ def runtime_check():
     version = importlib.metadata.version("whisperx")
     if version != "3.8.6":
         raise RuntimeError(f"WhisperX 3.8.6 wird benötigt; installiert ist {version}.")
-    import whisperx  # noqa: F401 - ensure the full worker stack can be imported
+    try:
+        # WhisperX loads the actual speech backend lazily.
+        from whisperx.asr import load_model  # noqa: F401
+    except (ImportError, RuntimeError, OSError) as error:
+        raise RuntimeError(
+            f"WhisperX-Spracherkennung kann nicht starten: {error}\n"
+            "Bitte install.sh aus dem aktuellen Projektpaket erneut ausführen."
+        ) from error
     print("Bereit: WhisperX-Laufzeitumgebung.")
 
 
@@ -25,6 +32,7 @@ def check():
 
 
 def download():
+    runtime_check()
     from huggingface_hub import snapshot_download
     import nltk
     import torchaudio
