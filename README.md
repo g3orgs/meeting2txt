@@ -14,8 +14,11 @@ Du willst nach einem Teams-Call schnell nachsehen, was besprochen wurde? Mit **m
 | 👥 | **Stimmen im Gespräch unterscheiden.** Ein optionales Modell erkennt Sprecherwechsel. Erkannte Stimmen kannst du anschließend von **Sprecher 1** oder **Sprecher 2** in die tatsächlichen Namen umbenennen. |
 | 🗂️ | **Aufnahmen wiederfinden.** Die App sortiert Meetings nach Datum und Titel. Audio und Transkript liegen im selben Aufnahmeordner. |
 | 📤 | **Ergebnisse weiterverwenden.** Exportiere das Transkript als Text, als Untertitel in SRT oder WebVTT oder als Textmarken für Audacity. |
+| ▶️ | **Aufnahmen anhören.** Mikrofon und Gesprächston lassen sich im Player einzeln zuschalten. Vorhandene Transkripte erscheinen passend zur Wiedergabe als kopierbare Untertitel. |
 
 ## 🚀 Ausprobieren
+
+**Festplatte:** Plane für die Grundinstallation mit Offline-Transkription mindestens **6 GB freien Speicher** ein. App, Python-Umgebungen und Basismodelle belegen auf dem Testsystem zusammen rund **4,3 GB**. Der Installer braucht beim Download und Entpacken zusätzlichen Platz. Das optionale Bereinigungsmodell benötigt weitere **3,1 GB**, eigene Aufnahmen kommen hinzu. Unter **Einstellungen → Modelle** siehst du die lokale Belegung des Modellcaches.
 
 [**meeting2txt für Linux herunterladen**](https://github.com/g3orgs/meeting2txt/archive/refs/heads/main.zip)
 

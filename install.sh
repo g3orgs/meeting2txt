@@ -2,6 +2,10 @@
 # Install the Linux app and its token-free, local CPU transcription stack.
 set -Eeuo pipefail
 
+# Keep package resolution and runtime checks inside the app's environments.
+unset PYTHONPATH PYTHONHOME PYTHONUSERBASE PIP_USER PIP_TARGET PIP_PREFIX PIP_ROOT
+export PYTHONNOUSERSITE=1
+
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/meeting2txt"
 app_dir="$data_dir/app"
@@ -23,14 +27,16 @@ else
 fi
 
 usage() {
-    printf '%s\n' "Aufruf: bash install.sh [--check] [--dry-run]" \
-        "  --check    vorhandene Installation und Modelle prüfen" \
-        "  --dry-run  geplante Schritte anzeigen"
+    printf '%s\n' "Aufruf: bash install.sh [--check | --dry-run | --version]" \
+        "  --check    installierte Version und Laufzeitumgebungen prüfen" \
+        "  --dry-run  geplante Schritte anzeigen" \
+        "  --version  Version dieses Installationspakets anzeigen"
 }
 
 case "${1:-}" in
     --check) mode=check ;;
     --dry-run) mode=dry_run ;;
+    --version) mode=version ;;
     "") mode=install ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
@@ -43,6 +49,14 @@ status() {
         fail) printf '  %s●%s FEHLER · %s\n' "$red" "$reset" "$message" >&2 ;;
         note) printf '  %s●%s HINWEIS · %s\n' "$amber" "$reset" "$message" ;;
     esac
+}
+
+read_app_version() {
+    local file=$1/speaker_names.py version
+    [[ -r $file ]] || return 1
+    version=$(sed -nE 's/^VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$file")
+    [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    printf '%s\n' "$version"
 }
 
 stage_done() {
@@ -183,7 +197,7 @@ python_command() {
         printf '%s\n' "$path"
         return 0
     fi
-    for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
+    for candidate in python3.12 python3.13 python3.11 python3.10 python3; do
         if path=$(command -v "$candidate" 2>/dev/null); then
             if "$path" -c 'import sys; assert (3, 10) <= sys.version_info[:2] < (3, 14)' 2>/dev/null; then
                 printf '%s\n' "$path"
@@ -244,7 +258,7 @@ ensure_python() {
     status note "Ein passendes Python wird über den Paketmanager gesucht. Dafür kann sudo fragen."
     if command -v apt-get >/dev/null 2>&1 && command -v apt-cache >/dev/null 2>&1; then
         sudo apt-get update || return
-        for candidate in python3.13 python3.12 python3.11 python3.10; do
+        for candidate in python3.12 python3.13 python3.11 python3.10; do
             if apt-cache show "$candidate" >/dev/null 2>&1 &&
                apt-cache show "$candidate-venv" >/dev/null 2>&1; then
                 if sudo apt-get install -y "$candidate" "$candidate-venv"; then
@@ -253,7 +267,7 @@ ensure_python() {
             fi
         done
     elif command -v dnf >/dev/null 2>&1; then
-        for candidate in python3.13 python3.12 python3.11 python3.10; do
+        for candidate in python3.12 python3.13 python3.11 python3.10; do
             if dnf info "$candidate" >/dev/null 2>&1 &&
                sudo dnf install -y "$candidate"; then
                 python=$(python_command 2>/dev/null) && return 0
@@ -288,6 +302,14 @@ copy_app() {
 }
 
 create_environments() {
+    local environment config
+    for environment in "$gui_env" "$speech_env"; do
+        config="$environment/pyvenv.cfg"
+        if [[ -f $config ]] && grep -iqE '^include-system-site-packages[[:space:]]*=[[:space:]]*true[[:space:]]*$' "$config"; then
+            status note "Globale Python-Pakete werden für $environment ausgeblendet."
+            sed -i -E 's/^include-system-site-packages[[:space:]]*=[[:space:]]*true[[:space:]]*$/include-system-site-packages = false/I' "$config" || return
+        fi
+    done
     if [[ $python == "$data_dir/python-bin/"* ]]; then
         local uv="$data_dir/uv-bin/uv"
         if [[ ! -x $gui_python ]]; then
@@ -335,6 +357,9 @@ check_item() {
     shift
     if result=$("$@" 2>&1); then
         status ok "$title"
+        if [[ $title == "WhisperX-Laufzeitumgebung" && -n $result ]]; then
+            printf '    %s\n' "$result"
+        fi
     else
         status fail "$title: ${result:-fehlt}"
         return 1
@@ -342,7 +367,16 @@ check_item() {
 }
 
 check_installation() {
-    local errors=0
+    local errors=0 installed_version
+    if ! installed_version=$(read_app_version "$app_dir"); then
+        status fail "Installierte Version nicht lesbar. Paketversion: $app_version."
+        errors=$((errors + 1))
+    elif [[ $installed_version != "$app_version" ]]; then
+        status fail "Installierte Version: $installed_version. Paketversion: $app_version."
+        errors=$((errors + 1))
+    else
+        status ok "Installierte Version: $installed_version"
+    fi
     check_item "Systemprogramme" system_tools || errors=$((errors + 1))
     check_item "FFmpeg-Formate und PulseAudio-Eingabe" check_ffmpeg || errors=$((errors + 1))
     check_item "Python 3.10–3.13" python_command || errors=$((errors + 1))
@@ -375,7 +409,17 @@ finish_installation() {
     check_installation
 }
 
-printf '\n%smeeting2txt · Einrichtung%s\n' "$cyan" "$reset"
+if ! app_version=$(read_app_version "$source_dir"); then
+    status fail "Paketversion fehlt oder ist ungültig. Bitte das vollständige Projektarchiv entpacken."
+    exit 1
+fi
+
+if [[ $mode == version ]]; then
+    printf 'meeting2txt %s\n' "$app_version"
+    exit 0
+fi
+
+printf '\n%smeeting2txt %s · Einrichtung%s\n' "$cyan" "$app_version" "$reset"
 printf 'Ziel: %s\n' "$data_dir"
 
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
@@ -410,8 +454,8 @@ if [[ ! -f $source_dir/meeting2txt.py || ! -f $source_dir/prepare_models.py ]]; 
 fi
 
 mkdir -p "$data_dir"
-printf '\n[%s] meeting2txt · Installation gestartet; Quelle: %s\n' \
-    "$(date '+%Y-%m-%d %H:%M:%S')" "$source_dir" >> "$log_file"
+printf '\n[%s] meeting2txt %s · Installation gestartet; Quelle: %s\n' \
+    "$(date '+%Y-%m-%d %H:%M:%S')" "$app_version" "$source_dir" >> "$log_file"
 printf 'Ausführliche Meldungen: %s\n' "$log_file"
 run_stage "Systemprogramme prüfen" ensure_system
 run_stage "Audio und Python prüfen" verify_prerequisites
@@ -424,5 +468,5 @@ run_busy_stage "PyTorch CPU installieren" "$speech_python" -m pip install \
 run_busy_stage "WhisperX installieren" "$speech_python" -m pip install \
     whisperx==3.8.6 transformers==4.57.6 tokenizers==0.22.1
 run_stage "Start und Diagnose" finish_installation
-printf '\n%sFertig.%s Start: %s\n' "$green" "$reset" "$launcher"
+printf '\n%sFertig. meeting2txt %s.%s Start: %s\n' "$green" "$app_version" "$reset" "$launcher"
 status note "Beim ersten Start können die Basismodelle heruntergeladen werden."

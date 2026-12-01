@@ -14,6 +14,9 @@ def runtime_check():
     if version != "3.8.6":
         raise RuntimeError(f"WhisperX 3.8.6 wird benötigt; installiert ist {version}.")
     try:
+        import tokenizers
+        print(f"WhisperX-Python: {sys.executable}", flush=True)
+        print(f"tokenizers {tokenizers.__version__}: {tokenizers.__file__}", flush=True)
         # WhisperX loads the actual speech backend lazily.
         from whisperx.asr import load_model  # noqa: F401
     except (ImportError, RuntimeError, OSError) as error:

@@ -1,6 +1,7 @@
 """Find local Hugging Face hub caches used by meeting2txt."""
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -50,12 +51,42 @@ def model_in_cache(cache, repository, required):
     return None
 
 
+def model_storage_bytes(cache, alignment):
+    """Count allocated bytes in the known model caches without following links."""
+    cache_dirs = [cache / ("models--" + repo.replace("/", "--"))
+                  for repo, _ in MODELS.values()]
+    cache_dirs.append(cache / "models--Qwen--Qwen2.5-1.5B-Instruct")
+    nltk_roots = [Path.home() / "nltk_data"]
+    nltk_roots.extend(Path(path) for path in os.environ.get("NLTK_DATA", "").split(os.pathsep)
+                      if path)
+    paths = [root / "tokenizers" / "punkt_tab.zip" for root in nltk_roots]
+    cache_dirs.extend(root / "tokenizers" / "punkt_tab" for root in nltk_roots)
+    if alignment:
+        paths.append(Path(alignment))
+    for folder in cache_dirs:
+        for directory, _, files in os.walk(folder):
+            paths.extend(Path(directory) / name for name in files)
+    total = 0
+    seen = set()
+    for path in paths:
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        key = info.st_dev, info.st_ino
+        if stat.S_ISREG(info.st_mode) and key not in seen:
+            total += info.st_blocks * 512
+            seen.add(key)
+    return total
+
+
 def scan(directory):
     root = Path(directory).expanduser().resolve()
+    alignment = alignment_checkpoint()
     if not root.is_dir():
         return {"cache": str(root), "models": {key: None for key in MODELS},
                 "names": {key: value[0] for key, value in MODELS.items()},
-                "alignment": alignment_checkpoint()}
+                "alignment": alignment, "storage_bytes": model_storage_bytes(root, alignment)}
     candidates = {root}
     for current, directories, _ in os.walk(root):
         path = Path(current)
@@ -78,7 +109,7 @@ def scan(directory):
     _, cache, found = best
     return {"cache": str(cache), "models": found,
             "names": {key: value[0] for key, value in MODELS.items()},
-            "alignment": alignment_checkpoint()}
+            "alignment": alignment, "storage_bytes": model_storage_bytes(cache, alignment)}
 
 
 if __name__ == "__main__":

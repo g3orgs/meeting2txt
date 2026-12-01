@@ -6,8 +6,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, Qt, QTimer
-from PySide6.QtGui import QFont, QIcon
+from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
     QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
@@ -16,7 +16,9 @@ from PySide6.QtWidgets import (
 from cyber_button import CyberButton as QPushButton
 
 from audio import Audio, RATE, sources
-from recording import Recording, TRACKS, recordings
+from app_update import REPO_URL
+from recording import Recording, recordings
+from playback_dialog import PlaybackDialog
 from project_file import ensure_project
 from audio_formats import selected_format, selected_quality
 from transcribe_worker import AUDIO_EXTENSIONS
@@ -107,6 +109,8 @@ class Window(QMainWindow):
         self.closing = False
         self.capture_error = ""
         self.startup_check = None
+        self.update_check = None
+        self.pending_update = None
         self.history_probe = None
         self.audio = Audio(self)
         self.player = QProcess(self)
@@ -132,7 +136,15 @@ class Window(QMainWindow):
         settings_column.setSpacing(2)
         version = label(f"V {VERSION}", "subtle")
         version.setStyleSheet("font-size: 11px;")
-        settings_column.addWidget(version, 0, Qt.AlignmentFlag.AlignRight)
+        version_row = QHBoxLayout()
+        version_row.addWidget(version)
+        self.update_link = QLabel('<a style="color: inherit" href="update">Neue Version verfügbar</a>')
+        self.update_link.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse |
+                                                 Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        self.update_link.linkActivated.connect(self.offer_update)
+        self.update_link.hide()
+        version_row.addWidget(self.update_link)
+        settings_column.addLayout(version_row)
         settings_column.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignRight)
         top.addLayout(settings_column)
         layout.addLayout(top)
@@ -207,16 +219,13 @@ class Window(QMainWindow):
         history_row = QHBoxLayout()
         self.transcribe_button = button("Transkribieren …", self.open_selected_transcript)
         self.rename = button("Titel ändern …", self.rename_recording)
-        self.play_mic = button("Mikro abspielen", lambda: self.play_selected(0))
-        self.play_out = button("Gespräch abspielen", lambda: self.play_selected(1))
-        self.stop_play = button("Wiedergabe stoppen", self.stop_playback)
+        self.play_meeting = button("Aufnahme anhören …", self.play_recording)
         for widget in (self.transcribe_button, self.rename):
             history_row.addWidget(widget)
         history_row.addStretch()
         layout.addLayout(history_row)
         playback_row = QHBoxLayout()
-        for widget in (self.play_mic, self.play_out, self.stop_play):
-            playback_row.addWidget(widget)
+        playback_row.addWidget(self.play_meeting)
         playback_row.addStretch()
         layout.addLayout(playback_row)
         self.audio.meter.connect(self.collect_levels)
@@ -235,6 +244,51 @@ class Window(QMainWindow):
         self.reload_history()
         self.load_sources()
         QTimer.singleShot(0, self.check_first_start_models)
+
+    def check_for_update(self):
+        process = QProcess(self)
+        self.update_check = process
+        process.finished.connect(self.update_checked)
+        process.start(sys.executable, [str(Path(__file__).with_name("app_update.py")), "check", VERSION])
+
+    def update_checked(self, code, _status):
+        process, self.update_check = self.update_check, None
+        try:
+            if code == 0:
+                self.available_update = json.loads(bytes(process.readAllStandardOutput()))
+                self.update_link.setToolTip(f"meeting2txt {self.available_update['version']} von GitHub")
+                self.update_link.show()
+        except (ValueError, KeyError, TypeError):
+            pass
+        finally:
+            process.deleteLater()
+
+    def offer_update(self, _link):
+        if self.session or (self.transcript_dialog and
+                            (self.transcript_dialog.process or self.transcript_dialog.file_tasks)):
+            self.status.setText("Bitte Aufnahme oder Transkriptionsauftrag vor dem Update beenden.")
+            return
+        terminal = next(((path, flag) for name, flag in (
+            ("x-terminal-emulator", "-e"), ("gnome-terminal", "--"),
+            ("konsole", "-e"), ("xterm", "-e")) if (path := shutil.which(name))), None)
+        update = self.available_update
+        if not terminal:
+            self.status.setText("Kein Terminal gefunden. Das Update lässt sich auf GitHub herunterladen.")
+            QDesktopServices.openUrl(QUrl(f"{REPO_URL}/archive/{update['commit']}.zip"))
+            return
+        answer = QMessageBox.question(
+            self, "meeting2txt aktualisieren",
+            f"Version {update['version']} von GitHub installieren? "
+            "meeting2txt wird geschlossen, und der Installer startet in einem Terminal.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            program, flag = terminal
+            self.pending_update = (program, [flag, sys.executable,
+                                   str(Path(__file__).with_name("app_update.py").resolve()),
+                                   "install", update["commit"], update["version"]])
+            if not self.close():
+                self.pending_update = None
 
     def check_first_start_models(self):
         if self.settings.value("models/base_prompt_shown", False, type=bool):
@@ -467,7 +521,6 @@ class Window(QMainWindow):
 
     def controls(self, *_):
         busy = self.session is not None
-        playing = self.player.state() != QProcess.ProcessState.NotRunning
         for widget in (self.choose, self.title, self.refresh, self.mic.combo, self.output.combo,
                        self.mute_mic, self.mute_output):
             widget.setEnabled(not busy)
@@ -477,15 +530,13 @@ class Window(QMainWindow):
         self.probe.setEnabled(not busy and self.audio.ready)
         for widget in self.listen:
             widget.setEnabled(not busy and bool(self.probe_paths))
-        for widget, track in ((self.play_mic, "Mikro"), (self.play_out, "Gespräch")):
-            widget.setEnabled(not busy and bool(self.selected()) and track in self.selected().tracks)
+        self.play_meeting.setEnabled(not busy and self.selected() is not None)
         dialog = self.transcript_dialog
         working = dialog is not None and dialog.process is not None
         self.rename.setEnabled(not busy and bool(self.selected()) and not (working and dialog.source == self.selected()))
         self.transcribe_button.setText("Laufenden Auftrag anzeigen" if working else "Transkribieren …")
         self.transcribe_button.setEnabled(working or bool(self.selected()))
         self.import_button.setEnabled(not working)
-        self.stop_play.setEnabled(playing)
 
     def toggle(self):
         if self.session:
@@ -558,11 +609,14 @@ class Window(QMainWindow):
         if self.probe_paths:
             self.play(self.probe_paths[index])
 
-    def play_selected(self, index):
+    def play_recording(self):
         if entry := self.selected():
-            track = TRACKS[index]
-            if track in entry.tracks:
-                self.play(entry.paths[entry.tracks.index(track)])
+            self.stop_playback()
+            dialog = PlaybackDialog(entry, self)
+            try:
+                dialog.exec()
+            finally:
+                dialog.deleteLater()
 
     def play(self, path):
         self.stop_playback()
@@ -607,6 +661,12 @@ class Window(QMainWindow):
             self.stop_recording()
             event.ignore()
             return
+        if self.update_check:
+            process, self.update_check = self.update_check, None
+            process.finished.disconnect()
+            process.kill()
+            process.waitForFinished(1000)
+            process.deleteLater()
         if self.history_probe:
             process = self.history_probe
             self.history_probe = None
@@ -631,7 +691,14 @@ def main():
         return 1
     window = Window()
     window.show()
-    return app.exec()
+    QTimer.singleShot(0, window.check_for_update)
+    result = app.exec()
+    if window.pending_update:
+        started, _ = QProcess.startDetached(*window.pending_update)
+        if not started:
+            QMessageBox.critical(None, "Update fehlgeschlagen", "Das Terminal konnte nicht gestartet werden.")
+            return 1
+    return result
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ import tempfile
 import termios
 import unittest
 from pathlib import Path
+from speaker_names import VERSION
 
 
 INSTALLER = Path(__file__).resolve().parents[1] / "install.sh"
@@ -28,6 +29,8 @@ class InstallerTest(unittest.TestCase):
 
         python = self.bin / "python3.13"
         python.write_text("""#!/bin/sh
+[ -z "${PYTHONPATH:-}${PYTHONHOME:-}${PYTHONUSERBASE:-}" ] &&
+    [ "${PYTHONNOUSERSITE:-}" = 1 ] || exit 43
 if [ "$1" = -c ]; then [ "${M2T_FAKE_OLD_PYTHON:-}" != 1 ]; exit; fi
 if [ "$1" = --version ]; then
     if [ "${M2T_FAKE_OLD_PYTHON:-}" = 1 ]; then echo 'Python 3.9.0'; else echo 'Python 3.12.0'; fi
@@ -47,6 +50,7 @@ if [ "$1" = -m ] && [ "$2" = pip ]; then
     exit 0
 fi
 if [ "${1##*/}" = prepare_models.py ]; then exit 0; fi
+if [ "$1" = meeting2txt.py ]; then exit 0; fi
 echo "Unerwarteter Python-Aufruf: $*" >&2
 exit 1
 """)
@@ -90,6 +94,7 @@ exit 0
     def test_success_progress_and_check(self):
         result = self.run_installer()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"meeting2txt {VERSION} · Einrichtung", result.stdout)
         self.assertRegex(result.stdout, r"\[1/8\] ● OK · Systemprogramme prüfen\n")
         self.assertIn("[8/8] ● OK · Start und Diagnose", result.stdout)
         self.assertNotIn("OK · Sprachmodelle laden", result.stdout)
@@ -106,7 +111,37 @@ exit 0
         check = self.run_installer("--check")
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         self.assertIn("OK · WhisperX-Laufzeitumgebung", check.stdout)
+        self.assertIn(f"OK · Installierte Version: {VERSION}", check.stdout)
         self.assertNotIn("\x1b[", result.stdout)
+
+    def test_version_and_mismatched_installation(self):
+        version = self.run_installer("--version")
+        self.assertEqual(version.returncode, 0, version.stderr)
+        self.assertEqual(version.stdout.strip(), f"meeting2txt {VERSION}")
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installed = self.data / "meeting2txt/app/speaker_names.py"
+        installed.write_text(installed.read_text().replace(f'VERSION = "{VERSION}"', 'VERSION = "0.0.0"'))
+        check = self.run_installer("--check")
+        self.assertEqual(check.returncode, 1)
+        self.assertIn(f"Installierte Version: 0.0.0. Paketversion: {VERSION}.", check.stderr)
+
+    def test_isolates_existing_environments_from_user_packages(self):
+        self.env.update(PYTHONPATH="/alte/pakete", PYTHONHOME="/altes/python",
+                        PYTHONUSERBASE="/andere/pakete")
+        for name in ("venv", "whisperx-env"):
+            directory = self.data / "meeting2txt" / name
+            (directory / "bin").mkdir(parents=True)
+            (directory / "bin/python").symlink_to(self.bin / "python3.12")
+            (directory / "pyvenv.cfg").write_text("include-system-site-packages = true\n")
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name in ("venv", "whisperx-env"):
+            config = self.data / "meeting2txt" / name / "pyvenv.cfg"
+            self.assertEqual(config.read_text(), "include-system-site-packages = false\n")
+        start = subprocess.run([str(self.home / ".local/bin/meeting2txt")], env=self.env,
+                               capture_output=True, text=True, timeout=15)
+        self.assertEqual(start.returncode, 0, start.stdout + start.stderr)
 
     def test_terminal_uses_colors_and_leaves_cursor_at_bottom(self):
         master, slave = pty.openpty()

@@ -10,6 +10,20 @@ import speech
 
 
 class ModelCacheTest(unittest.TestCase):
+    def test_storage_counts_blobs_once_and_excludes_other_repositories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            repository = cache / "models--Systran--faster-whisper-small"
+            repository.mkdir()
+            blob = repository / "model"
+            blob.write_bytes(b"model")
+            (repository / "snapshot-link").symlink_to(blob)
+            unrelated = cache / "models--Other--Model"
+            unrelated.mkdir()
+            (unrelated / "weights").write_bytes(b"unrelated")
+            with patch.object(Path, "home", return_value=cache), patch.dict(os.environ, {"NLTK_DATA": ""}):
+                self.assertEqual(model_cache.model_storage_bytes(cache, None), blob.stat().st_blocks * 512)
+
     def test_scan_parent_and_use_selected_cache(self):
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory) / "elsewhere" / "huggingface" / "hub"

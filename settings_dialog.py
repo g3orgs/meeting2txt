@@ -118,7 +118,8 @@ class SettingsDialog(QDialog):
         self.base_model = QLabel("Basismodell: wird geprüft …")
         self.alignment_model = QLabel("Deutsches Zeitstempelmodell: wird geprüft …")
         self.speaker_model = QLabel("Sprechermodell: wird geprüft …")
-        for widget in (self.base_model, self.alignment_model, self.speaker_model):
+        self.model_storage = QLabel("Modellcache: wird geprüft …")
+        for widget in (self.base_model, self.alignment_model, self.speaker_model, self.model_storage):
             widget.setWordWrap(True)
             widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             layout.addWidget(widget)
@@ -166,6 +167,7 @@ class SettingsDialog(QDialog):
         self.base_model.setText("Basismodell: wird gesucht …")
         self.alignment_model.setText("Deutsches Zeitstempelmodell: wird gesucht …")
         self.speaker_model.setText("Sprechermodell: wird gesucht …")
+        self.model_storage.setText("Modellcache: wird geprüft …")
         process = QProcess(self)
         self.model_scan = process
         process.finished.connect(lambda *_: self.cache_scanned(process))
@@ -205,11 +207,18 @@ class SettingsDialog(QDialog):
             self.alignment_model.setText("Deutsches Zeitstempelmodell: " +
                                          ("gefunden" if alignment else "nicht gefunden"))
             self.alignment_model.setToolTip(alignment or "Torchaudio-Cache prüfen")
+            used = result["storage_bytes"]
+            divisor, unit = (1_000_000_000, "GB") if used >= 1_000_000_000 else (1_000_000, "MB")
+            size = f"{used / divisor:.2f}".replace(".", ",")
+            self.model_storage.setText(f"Modellcache: {size} {unit} belegt")
+            self.model_storage.setToolTip("Sprach-, Zeitstempel-, Sprecher- und Bereinigungsmodelle "
+                                          "sowie lokale NLTK-Sprachdaten. Basierend auf belegten Dateiblöcken.")
         except (ValueError, KeyError, TypeError):
             detail = bytes(process.readAllStandardError()).decode(errors="replace").strip()
             self.base_model.setText("Modellscan fehlgeschlagen: " + (detail or "Ordner prüfen."))
             self.alignment_model.setText("")
             self.speaker_model.setText("")
+            self.model_storage.setText("")
         process.deleteLater()
 
     def closeEvent(self, event):
