@@ -277,7 +277,7 @@ class Window(QMainWindow):
         answer = QMessageBox.question(
             self, "meeting2txt aktualisieren",
             f"Version {update['version']} von GitHub installieren? "
-            "meeting2txt wird geschlossen, und der Installer startet in einem Terminal.",
+            "meeting2txt wird geschlossen und nach erfolgreicher Installation automatisch neu gestartet.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)
         if answer == QMessageBox.StandardButton.Yes:

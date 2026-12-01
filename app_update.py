@@ -68,7 +68,27 @@ def install(commit, expected_version):
         if read_version((root / "speaker_names.py").read_bytes()) != expected_version:
             raise ValueError("Die Paketversion stimmt nicht mit der angekündigten Version überein.")
         subprocess.run(["bash", "install.sh"], cwd=root, check=True)
-    print("Update fertig. Du kannst meeting2txt wieder starten.")
+
+
+def install_and_restart(commit, expected_version):
+    try:
+        install(commit, expected_version)
+    except Exception as error:
+        print(f"Update fehlgeschlagen: {error}", file=sys.stderr)
+    else:
+        launcher = Path.home() / ".local/bin/meeting2txt"
+        try:
+            subprocess.Popen([str(launcher)], start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except OSError as error:
+            print(f"Update fertig. Neustart fehlgeschlagen: {error}", file=sys.stderr)
+            print(f"Starte meeting2txt über {launcher}.", file=sys.stderr)
+        else:
+            return 0
+    if sys.stdin.isatty():
+        input("Enter drücken, um das Fenster zu schließen …")
+    return 1
 
 
 if __name__ == "__main__":
@@ -78,10 +98,4 @@ if __name__ == "__main__":
         except (OSError, ValueError, KeyError, TypeError):
             sys.exit(1)
     elif sys.argv[1] == "install":
-        try:
-            install(*sys.argv[2:])
-        except Exception as error:
-            print(f"Update fehlgeschlagen: {error}", file=sys.stderr)
-        finally:
-            if sys.stdin.isatty():
-                input("Enter drücken, um das Fenster zu schließen …")
+        sys.exit(install_and_restart(*sys.argv[2:]))
