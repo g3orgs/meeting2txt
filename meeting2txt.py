@@ -220,14 +220,10 @@ class Window(QMainWindow):
         self.transcribe_button = button("Transkribieren …", self.open_selected_transcript)
         self.rename = button("Titel ändern …", self.rename_recording)
         self.play_meeting = button("Aufnahme anhören …", self.play_recording)
-        for widget in (self.transcribe_button, self.rename):
+        for widget in (self.play_meeting, self.transcribe_button, self.rename):
             history_row.addWidget(widget)
         history_row.addStretch()
         layout.addLayout(history_row)
-        playback_row = QHBoxLayout()
-        playback_row.addWidget(self.play_meeting)
-        playback_row.addStretch()
-        layout.addLayout(playback_row)
         self.audio.meter.connect(self.collect_levels)
         self.audio.saved.connect(self.finished)
         self.audio.available.connect(self.controls)
@@ -614,7 +610,8 @@ class Window(QMainWindow):
             self.stop_playback()
             dialog = PlaybackDialog(entry, self)
             try:
-                dialog.exec()
+                if dialog.exec():
+                    self.open_transcript(entry)
             finally:
                 dialog.deleteLater()
 

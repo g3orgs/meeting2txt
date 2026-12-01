@@ -105,6 +105,10 @@ class PlaybackDialog(QDialog):
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.reset_playback)
         row.insertWidget(1, self.stop_button)
+        transcript_button = CyberButton("Transscript")
+        transcript_button.setToolTip("Zum Transkriptfenster dieser Aufnahme wechseln")
+        transcript_button.clicked.connect(self.accept)
+        row.insertWidget(2, transcript_button)
         self.subtitle = QLabel()
         self.subtitle.setTextFormat(Qt.TextFormat.PlainText)
         self.subtitle.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse |
