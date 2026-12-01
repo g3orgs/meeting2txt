@@ -93,7 +93,7 @@ run_busy_stage() {
 
 system_tools() {
     local missing=() tool
-    for tool in python3 ffmpeg ffplay pactl; do
+    for tool in python3 ffmpeg ffplay ffprobe pactl; do
         command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
     done
     if ((${#missing[@]})); then
@@ -115,7 +115,7 @@ install_system_packages() {
         packages=(python ffmpeg libpulse)
         sudo pacman -S --needed --noconfirm "${packages[@]}" || return
     else
-        echo "Bitte python3, venv, ffmpeg, ffplay und pactl mit dem Paketmanager installieren." >&2
+        echo "Bitte python3, venv, ffmpeg, ffplay, ffprobe und pactl mit dem Paketmanager installieren." >&2
         return 1
     fi
 }
@@ -280,6 +280,7 @@ copy_app() {
     mkdir -p "$app_dir" "$(dirname "$launcher")" || return
     if [[ "$source_dir" != "$app_dir" ]]; then
         cp "$source_dir"/*.py "$source_dir"/*.svg "$source_dir/requirements.txt" \
+           "$source_dir/ANLEITUNG.md" \
            "$source_dir/start.sh" "$source_dir/install.sh" \
            "$source_dir/uninstall.sh" "$app_dir/" || return
     fi

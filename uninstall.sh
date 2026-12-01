@@ -51,16 +51,19 @@ labels=("Programm, Umgebungen und Installationsprotokoll" "Globale Einstellungen
 if (( ! keep_models )); then
     targets+=("$hf_hub/models--Systran--faster-whisper-small"
               "$hf_hub/models--pyannote--speaker-diarization-community-1"
+              "$hf_hub/models--Qwen--Qwen2.5-1.5B-Instruct"
               "$torch_home/hub/checkpoints/wav2vec2_voxpopuli_base_10k_asr_de.pt"
               "$HOME/nltk_data/tokenizers/punkt_tab")
-    labels+=("Whisper-small-Modell" "pyannote-Sprechermodell"
+    labels+=("Whisper-small-Modell" "pyannote-Sprechermodell" "Bereinigungsmodell"
              "Deutsches Zeitstempelmodell" "NLTK punkt_tab")
     selected_hf_hub=$(configured_hf_hub)
     if [[ -n $selected_hf_hub && $selected_hf_hub != "$hf_hub" ]]; then
         targets+=("$selected_hf_hub/models--Systran--faster-whisper-small"
-                  "$selected_hf_hub/models--pyannote--speaker-diarization-community-1")
+                  "$selected_hf_hub/models--pyannote--speaker-diarization-community-1"
+                  "$selected_hf_hub/models--Qwen--Qwen2.5-1.5B-Instruct")
         labels+=("Whisper-small-Modell im gewählten Cache"
-                 "pyannote-Sprechermodell im gewählten Cache")
+                 "pyannote-Sprechermodell im gewählten Cache"
+                 "Bereinigungsmodell im gewählten Cache")
     fi
 fi
 

@@ -49,9 +49,11 @@ def transcribe(paths, progress, *, preview=None, percent=None):
     return segments
 
 
-def diarize(paths, segments, progress):
+def diarize(paths, segments, progress, *, percent=None):
     fixture = trace('diar', paths)
-    progress('Sprecher werden zugeordnet.')
+    progress('Basistranskript gespeichert. Sprecherzuordnung läuft …')
+    if percent:
+        percent('Sprecher erkennen', 45)
     wait_for_release(fixture / 'pause_diar')
     if (fixture/'fail_diar').exists():
         raise RuntimeError('Prüfung: Sprecherzuordnung unterbrochen.')

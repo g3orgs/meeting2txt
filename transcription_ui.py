@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from cyber_button import CyberButton as QPushButton
 
 from recording import Recording
+from redaction_dialog import RedactionDialog
 from settings_dialog import SettingsDialog
 from model_cache import set_cache_environment
 from speaker_names import (SPEAKER_LABEL, apply_names, load_assignments, named_srt_path,
@@ -164,8 +165,11 @@ class TranscriptDialog(QDialog):
         self.open_button.clicked.connect(self.open_srt)
         self.export_button = QPushButton("Exportieren …")
         self.export_button.clicked.connect(self.export)
+        self.redact_button = QPushButton("Private Stellen bereinigen …")
+        self.redact_button.clicked.connect(self.redact)
         bottom.addWidget(self.open_button)
         bottom.addWidget(self.export_button)
+        bottom.addWidget(self.redact_button)
         bottom.addStretch()
         layout.addLayout(bottom)
         self.job_status.setText("Gespeicherte Transkripte werden geprüft …")
@@ -260,6 +264,8 @@ class TranscriptDialog(QDialog):
         self.speaker_setup_button.setEnabled(not busy and not self.file_tasks)
         self.open_button.setEnabled(bool(self.results) and not self.file_tasks)
         self.export_button.setEnabled(bool(self.results) and not self.file_tasks)
+        self.redact_button.setEnabled(not busy and not self.file_tasks
+                                      and bool(self.results.get(self.variant.currentData())))
 
     def read_results(self, verify_audio=False):
         results = {}
@@ -304,6 +310,7 @@ class TranscriptDialog(QDialog):
         else:
             text = render_result(self.display_result(self.results[enriched]), "txt")
             self.preview.setPlainText(text.rstrip() or "Keine Sprache erkannt.")
+        self.controls()
 
     def display_result(self, result):
         return apply_names(result, self.assignments) if self.variant.currentData() else result
@@ -535,9 +542,19 @@ class TranscriptDialog(QDialog):
                 export_result(srt, apply_names(result, self.assignments), "srt", overwrite=True)
         self.queue_files(prepare, open_checked)
 
-    def export(self):
+    def redact(self):
+        segments = self.display_result(self.results[self.variant.currentData()])
+        dialog = RedactionDialog(segments, python_for_whisperx(self.settings), self.settings, self)
+        try:
+            if dialog.exec():
+                self.export(reviewed=(segments, dialog.selected))
+        finally:
+            dialog.deleteLater()
+
+    def export(self, *, reviewed=None):
+        suffix_hint = " – bereinigt" if reviewed else ""
         choice, selected = QFileDialog.getSaveFileName(
-            self, "Transkript exportieren", str(self.paths[0].parent / self.suggested_name()),
+            self, "Transkript exportieren", str(self.paths[0].parent / (self.suggested_name() + suffix_hint)),
             ";;".join(FORMATS), options=QFileDialog.Option.DontConfirmOverwrite)
         if not choice:
             return
@@ -563,7 +580,14 @@ class TranscriptDialog(QDialog):
         enriched = bool(self.variant.currentData())
         mapping = dict(self.assignments) if enriched else {}
         def write():
-            export_result(target, apply_names(self.current_result(enriched), mapping), fmt, overwrite=exists)
+            segments = apply_names(self.current_result(enriched), mapping)
+            if reviewed:
+                original, marked = reviewed
+                if original != segments:
+                    raise ValueError("Das Transkript hat sich geändert. Bitte die Stellen erneut prüfen.")
+                segments = [{**part, "text": "[privat]"} if index in marked else part
+                            for index, part in enumerate(segments)]
+            export_result(target, segments, fmt, overwrite=exists)
         def written(_, error):
             self.job_status.setText(error or f"Export gespeichert: {target}")
             if error:

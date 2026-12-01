@@ -7,7 +7,7 @@ from PySide6.QtCore import QProcess, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QStackedWidget, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget,
+    QTextBrowser, QVBoxLayout, QWidget,
 )
 from cyber_button import CyberButton as QPushButton
 
@@ -17,6 +17,8 @@ from app_theme import apply_theme, theme_name
 from speaker_setup_dialog import SpeakerSetupDialog
 from base_model_setup_dialog import BaseModelSetupDialog
 from model_cache import configured_cache, default_cache
+
+REPO_URL = "https://github.com/g3orgs/meeting2txt"
 
 
 class SettingsDialog(QDialog):
@@ -32,7 +34,7 @@ class SettingsDialog(QDialog):
         root.addLayout(content, 1)
 
         self.sections = QListWidget()
-        self.sections.addItems(["Aufnahme", "Sprecher", "Modelle", "Darstellung", "Version"])
+        self.sections.addItems(["Aufnahme", "Sprecher", "Modelle", "Darstellung", "Version", "Hilfe"])
         self.sections.setFixedWidth(150)
         content.addWidget(self.sections)
         self.pages = QStackedWidget()
@@ -42,6 +44,7 @@ class SettingsDialog(QDialog):
         self.pages.addWidget(self.models_page())
         self.pages.addWidget(self.appearance_page())
         self.pages.addWidget(self.version_page())
+        self.pages.addWidget(self.help_page())
         self.sections.currentRowChanged.connect(self.pages.setCurrentIndex)
         items = self.sections.findItems(section, Qt.MatchFlag.MatchExactly)
         self.sections.setCurrentRow(self.sections.row(items[0]) if items else 0)
@@ -289,8 +292,24 @@ class SettingsDialog(QDialog):
         layout.addWidget(title)
         layout.addWidget(QLabel(f"Version {VERSION}"))
         layout.addWidget(QLabel("Lokale Aufnahme und Transkription"))
+        repository = QLabel(f'<a href="{REPO_URL}">meeting2txt auf GitHub</a>')
+        repository.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        repository.setOpenExternalLinks(True)
+        layout.addWidget(repository)
         layout.addStretch()
         return page
+
+    def help_page(self):
+        guide = QTextBrowser()
+        guide.setAccessibleName("meeting2txt-Anleitung")
+        guide.setOpenExternalLinks(True)
+        try:
+            markdown = Path(__file__).with_name("ANLEITUNG.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            markdown = ("Die lokale Anleitung konnte nicht geöffnet werden.\n\n"
+                        f"[Anleitung auf GitHub lesen]({REPO_URL}/blob/main/ANLEITUNG.md)")
+        guide.setMarkdown(markdown)
+        return guide
 
     def insert_name(self, name):
         index = self.table.rowCount()

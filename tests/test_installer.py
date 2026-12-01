@@ -71,7 +71,7 @@ case "$2" in
 esac
 """)
         ffmpeg.chmod(0o755)
-        for name in ("ffplay", "pactl"):
+        for name in ("ffplay", "ffprobe", "pactl"):
             path = self.bin / name
             path.write_text("#!/bin/sh\nexit 0\n")
             path.chmod(0o755)
@@ -99,6 +99,7 @@ exit 0
         self.assertIn("Installation gestartet", log)
         self.assertIn("Audio und Python prüfen", log)
         self.assertTrue((self.data / "meeting2txt/app/install.sh").exists())
+        self.assertTrue((self.data / "meeting2txt/app/ANLEITUNG.md").exists())
         self.assertTrue(os.access(self.data / "meeting2txt/app/install.sh", os.X_OK))
         self.assertTrue(os.access(self.data / "meeting2txt/app/uninstall.sh", os.X_OK))
         self.assertTrue((self.home / ".local/bin/meeting2txt").is_symlink())

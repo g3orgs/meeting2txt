@@ -14,7 +14,8 @@ from unittest.mock import Mock, patch
 
 
 class TranscriptWorkflowTest(unittest.TestCase):
-    @unittest.skipUnless(importlib.util.find_spec("PySide6") and shutil.which("ffmpeg"),
+    @unittest.skipUnless(importlib.util.find_spec("PySide6") and shutil.which("ffmpeg")
+                         and shutil.which("ffprobe"),
                          "Requires the recorder's Qt environment and FFmpeg")
     def test_recording_import_retry_and_export(self):
         here = Path(__file__).resolve()
@@ -26,6 +27,7 @@ class TranscriptWorkflowTest(unittest.TestCase):
                 shutil.copyfile(module, code / module.name)
             for asset in here.parents[1].glob("*.svg"):
                 shutil.copyfile(asset, code / asset.name)
+            shutil.copyfile(here.parents[1] / "ANLEITUNG.md", code / "ANLEITUNG.md")
             shutil.copyfile(here.with_name("workflow_speech.py"), code / "speech.py")
             env = {**os.environ, "M2T_QA_DIR": str(root), "MEETING2TXT_WHISPERX_PYTHON": sys.executable,
                    "XDG_CONFIG_HOME": str(root/"config"), "QT_QPA_PLATFORM": "offscreen",
@@ -52,9 +54,13 @@ def exercise():
     # Run only in the isolated copy so production jobs keep their real speech module.
     sys.path.insert(0, str(Path.cwd()))
     from meeting2txt import QApplication, QFileDialog, QInputDialog, Window
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel
     from PySide6.QtGui import QDesktopServices
     from recording import Recording
+    from redaction_dialog import RedactionDialog
     from settings_dialog import SettingsDialog
+    from speaker_names import VERSION
     from audio_formats import selected_format, selected_quality
     from transcripts import TranscriptFiles, load_result
 
@@ -66,6 +72,13 @@ def exercise():
     app = QApplication([])
     window = Window()
     window.show()
+    assert any(label.text() == f"V {VERSION}" for label in window.findChildren(QLabel))
+    help_dialog = SettingsDialog(window.settings, window, section="Hilfe")
+    assert "meeting2txt – Anleitung" in help_dialog.pages.currentWidget().toPlainText()
+    version_page = help_dialog.pages.widget(help_dialog.sections.count() - 2)
+    assert any('href="https://github.com/g3orgs/meeting2txt"' in label.text()
+               and label.openExternalLinks() for label in version_page.findChildren(QLabel))
+    help_dialog.close()
     window.settings.setValue("models/base_prompt_shown", False)
     fake_check = Mock()
     fake_check.readAllStandardOutput.return_value = b'{"base":{"ready":false}}'
@@ -217,12 +230,36 @@ def exercise():
     assert len(trace("asr")) == 5 and not trace("diar")
     assert unrelated_subtitle.read_text() == "Vorhandene Untertitel"
 
+    job = import_audio(originals[0])
+    original_srt = job.files.base_srt.read_bytes()
+    redacted_srt = root / "Bereinigt.srt"
+
+    def review(dialog):
+        assert not dialog.export_button.isEnabled()
+        dialog.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+        assert dialog.export_button.isEnabled()
+        dialog.export_button.click()
+        return dialog.result()
+
+    with patch.object(RedactionDialog, "exec", review), patch.object(
+            QFileDialog, "getSaveFileName", return_value=(str(redacted_srt), "SRT-Untertitel (*.srt)")):
+        assert job.redact_button.isEnabled()
+        job.redact_button.click()
+        wait_idle(job)
+    assert redacted_srt.read_text() == original_srt.decode().replace("Prüfung beginnt.", "[privat]")
+    assert job.files.base_srt.read_bytes() == original_srt
+    job.close()
+    app.processEvents()
+
     entry = Recording.create(project, "Statusmeeting Thema")
     for path in entry.paths:
         shutil.copyfile(originals[3], path)
     with patch.object(QFileDialog, "getExistingDirectory", return_value=str(project)):
         window.choose.click()
     assert window.selected() == entry
+    wait_for(window, lambda: "MB" in window.history.currentItem().text())
+    size = f"{sum(path.stat().st_size for path in entry.paths) / 1_000_000:.2f}"
+    assert f"0,03 min · {size.replace('.', ',')} MB" in window.history.currentItem().text()
     window.transcribe_button.click()
     job = window.transcript_dialog
     wait_idle(job)
@@ -297,6 +334,8 @@ def exercise():
     pause.touch()
     job.run_button.click()
     wait_for(job, lambda: len(trace("diar")) == 2)
+    wait_for(job, lambda: job.progress_bar.format() == "Sprecher erkennen 45 %")
+    assert "Basistranskript gespeichert" in job.job_status.text()
     job.cancel_button.click()
     wait_idle(job)
     pause.unlink()

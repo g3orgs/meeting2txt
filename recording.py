@@ -1,9 +1,11 @@
 """Local meeting files with one or two independently encoded audio tracks."""
 import os
 import json
+import math
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -59,6 +61,25 @@ class Recording:
     @property
     def format(self):
         return self.metadata["format"]
+
+    def audio_details(self):
+        size = 0
+        duration = None
+        for path in self.paths:
+            try:
+                size += path.stat().st_size
+                result = subprocess.run(
+                    ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                     "-of", "default=noprint_wrappers=1:nokey=1", str(path.resolve())],
+                    capture_output=True, text=True, timeout=5, check=True,
+                )
+                seconds = float(result.stdout)
+                if math.isfinite(seconds) and seconds >= 0:
+                    duration = max(duration or 0, seconds)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue
+        minutes = "Dauer unbekannt" if duration is None else _display_amount(duration / 60, "min")
+        return f"{minutes} · {_display_amount(size / 1_000_000, 'MB')}"
 
     def reserve(self):
         with directory_lock(self.folder):
@@ -227,3 +248,18 @@ def recordings(project):
                 yield recording
         except (OSError, ValueError, KeyError):
             continue
+
+
+def _display_amount(amount, unit):
+    if 0 < amount < 0.01:
+        return f"< 0,01 {unit}"
+    return f"{amount:.2f}".replace(".", ",") + f" {unit}"
+
+
+if __name__ == "__main__":
+    for entry in recordings(Path(sys.argv[1])):
+        try:
+            details = entry.audio_details()
+        except (OSError, ValueError):
+            continue
+        print(json.dumps([str(entry.folder), entry.stamp, details]), flush=True)

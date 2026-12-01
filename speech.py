@@ -213,7 +213,8 @@ def _speaker_turns(segment, names, fallback):
     return turns
 
 
-def diarize(paths: list[Path], segments: list[dict], progress: Progress) -> list[dict]:
+def diarize(paths: list[Path], segments: list[dict], progress: Progress, *,
+            percent=None) -> list[dict]:
     """Identify voices on the remote or imported audio, reusing an existing transcript."""
     if len(paths) not in (1, 2):
         raise ValueError("Eine Audiodatei oder ein Spurpaar wird benötigt.")
@@ -224,7 +225,7 @@ def diarize(paths: list[Path], segments: list[dict], progress: Progress) -> list
               for segment in segments if segment["track"] == track]
     if not target:
         return list(segments)
-    progress("Lokales Sprechermodell wird geladen …")
+    progress("Basistranskript gespeichert. Sprechermodell wird geladen …")
     whisperx = _runtime()
     from whisperx.diarize import DiarizationPipeline
 
@@ -233,8 +234,17 @@ def diarize(paths: list[Path], segments: list[dict], progress: Progress) -> list
                                               "plda/xvec_transform.npz"))
     with _loading(f"Das Sprechermodell {SPEAKER_MODEL}"):
         pipeline = DiarizationPipeline(model_name=snapshot, device="cpu")
-    progress("Sprecher werden unterschieden …")
-    intervals = pipeline(str(paths[track]))
+    progress("Basistranskript gespeichert. Sprecherzuordnung läuft …")
+    last_percent = 0
+
+    def report(value):
+        nonlocal last_percent
+        whole = int(value)
+        if whole > last_percent:
+            last_percent = whole
+            percent("Sprecher erkennen", whole)
+
+    intervals = pipeline(str(paths[track]), progress_callback=report if percent else None)
     names = {speaker: f"Sprecher {number}" for number, speaker in
              enumerate(intervals.sort_values("start")["speaker"].unique(), start=1)}
     progress("Sprecher werden den Textstellen zugeordnet …")

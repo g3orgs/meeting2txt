@@ -47,14 +47,23 @@ class SpeakerTurnsTest(unittest.TestCase):
 
         intervals = Mock()
         intervals.sort_values.return_value = {"speaker": Mock(unique=lambda: ["B", "A"])}
-        pipeline = Mock(return_value=intervals)
+        def distinguish(audio, *, progress_callback):
+            for value in (0, 25.3, 25.9, 75.0, 100):
+                progress_callback(value)
+            return intervals
+
+        pipeline = Mock(side_effect=distinguish)
         wrapper = Mock(DiarizationPipeline=Mock(return_value=pipeline))
+        percent = Mock()
         with patch.dict(sys.modules, {"whisperx.diarize": wrapper}), \
              patch.object(speech, "_cached_model", return_value="/local"), \
              patch.object(speech, "_runtime", return_value=Mock(assign_word_speakers=assign_words)):
-            result = speech.diarize([Path("mic.opus"), Path("remote.opus")], base, lambda _: None)
+            result = speech.diarize([Path("mic.opus"), Path("remote.opus")], base, lambda _: None,
+                                    percent=percent)
 
-        pipeline.assert_called_once_with("remote.opus")
+        self.assertEqual(pipeline.call_args.args, ("remote.opus",))
+        self.assertEqual([call.args for call in percent.call_args_list],
+                         [("Sprecher erkennen", value) for value in (25, 75, 100)])
         self.assertEqual(base, original)
         self.assertEqual(result[1], mic)
         self.assertEqual([(s["speaker"], s["text"], s["start"]) for s in result], [

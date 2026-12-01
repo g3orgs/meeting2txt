@@ -75,7 +75,7 @@ def run(source, speakers):
     notify("base", "Basistranskript gespeichert." if segments else "Keine Sprache erkannt.")
     if speakers and load_result(files, paths, speakers=True, verified_sources=fingerprint) is None:
         enriched = (segments if isinstance(source, Recording) and source.tracks == ("Mikro",)
-                    else speech.diarize(paths, segments, progress))
+                    else speech.diarize(paths, segments, progress, percent=percent))
         progress("Transkript mit Sprecherzuordnung wird gespeichert …")
         save_result(files, paths, enriched, speakers=True, expected_sources=fingerprint,
                     expected_base_revision=revision)

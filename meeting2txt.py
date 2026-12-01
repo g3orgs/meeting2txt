@@ -23,6 +23,7 @@ from transcribe_worker import AUDIO_EXTENSIONS
 from transcription_ui import TranscriptDialog
 from transcription_ui import python_for_whisperx
 from settings_dialog import SettingsDialog
+from speaker_names import VERSION
 from app_theme import apply_theme, COLORS, theme_name
 from base_model_setup_dialog import BaseModelSetupDialog
 from model_cache import configured_cache, default_cache, set_cache_environment
@@ -106,6 +107,7 @@ class Window(QMainWindow):
         self.closing = False
         self.capture_error = ""
         self.startup_check = None
+        self.history_probe = None
         self.audio = Audio(self)
         self.player = QProcess(self)
         self.player.setStandardOutputFile(QProcess.nullDevice())
@@ -126,7 +128,13 @@ class Window(QMainWindow):
             self.settings_button.setText("")
         self.settings_button.setToolTip("Einstellungen")
         self.settings_button.setAccessibleName("Einstellungen")
-        top.addWidget(self.settings_button)
+        settings_column = QVBoxLayout()
+        settings_column.setSpacing(2)
+        version = label(f"V {VERSION}", "subtle")
+        version.setStyleSheet("font-size: 11px;")
+        settings_column.addWidget(version, 0, Qt.AlignmentFlag.AlignRight)
+        settings_column.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignRight)
+        top.addLayout(settings_column)
         layout.addLayout(top)
         layout.addWidget(label("Projektordner"))
         folder_row = QHBoxLayout()
@@ -192,6 +200,7 @@ class Window(QMainWindow):
         history_heading.addWidget(self.import_project_button)
         layout.addLayout(history_heading)
         self.history = QListWidget()
+        self.history.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.history.setMinimumHeight(75)
         self.history.currentItemChanged.connect(self.controls)
         layout.addWidget(self.history, 1)
@@ -273,7 +282,12 @@ class Window(QMainWindow):
             self.controls()
 
     def reload_history(self, selected=None):
+        if self.history_probe:
+            process = self.history_probe
+            self.history_probe = None
+            process.kill()
         self.history.clear()
+        items = {}
         if self.folder.text():
             try:
                 ensure_project(self.folder.text())
@@ -284,12 +298,38 @@ class Window(QMainWindow):
                     item.setData(Qt.ItemDataRole.UserRole, entry)
                     item.setToolTip(str(entry.paths[0].parent))
                     self.history.addItem(item)
+                    items[(str(entry.folder), entry.stamp)] = item
                     if entry == selected:
                         self.history.setCurrentItem(item)
             except (OSError, ValueError) as error:
                 self.status.setText(str(error))
         if self.history.currentRow() < 0:
             self.history.setCurrentRow(0)
+        if items:
+            process = QProcess(self)
+            self.history_probe = process
+            process.readyReadStandardOutput.connect(lambda: self.read_history_details(process, items))
+            process.finished.connect(lambda *_: self.finish_history_details(process, items))
+            process.errorOccurred.connect(lambda error: (
+                self.finish_history_details(process, items)
+                if error == QProcess.ProcessError.FailedToStart else None))
+            process.start(sys.executable, [str(Path(__file__).with_name("recording.py")),
+                                           self.folder.text()])
+
+    def read_history_details(self, process, items):
+        if process is not self.history_probe:
+            return
+        while process.canReadLine():
+            folder, stamp, details = json.loads(bytes(process.readLine()))
+            if item := items.get((folder, stamp)):
+                item.setText(f"{item.text()}    ·    {details}")
+                item.setToolTip(f"{item.text()}\n{folder}")
+
+    def finish_history_details(self, process, items):
+        if process is self.history_probe:
+            self.read_history_details(process, items)
+            self.history_probe = None
+        process.deleteLater()
 
     def selected(self):
         item = self.history.currentItem()
@@ -567,6 +607,11 @@ class Window(QMainWindow):
             self.stop_recording()
             event.ignore()
             return
+        if self.history_probe:
+            process = self.history_probe
+            self.history_probe = None
+            process.kill()
+            process.waitForFinished(1000)
         self.stop_playback()
         self.audio.close_capture()
         self.devices.kill()
