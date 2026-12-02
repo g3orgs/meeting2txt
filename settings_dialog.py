@@ -3,10 +3,10 @@ import os
 import json
 import sys
 from pathlib import Path
-from PySide6.QtCore import QProcess, Qt
+from PySide6.QtCore import QProcess, Qt, QTimer
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QStackedWidget, QTableWidget, QTableWidgetItem,
+    QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
+    QLineEdit, QListWidget, QMessageBox, QStackedWidget, QTableWidget, QTableWidgetItem,
     QTextBrowser, QVBoxLayout, QWidget,
 )
 from cyber_button import CyberButton as QPushButton
@@ -15,17 +15,25 @@ from speaker_names import VERSION, save_names, saved_names
 from audio_formats import FORMATS, selected_format, selected_quality
 from app_theme import apply_theme, theme_name
 from speaker_setup_dialog import SpeakerSetupDialog
-from base_model_setup_dialog import BaseModelSetupDialog
-from model_cache import configured_cache, default_cache
+from base_model_setup_dialog import BaseModelSetupDialog, RedactionModelSetupDialog
+from model_cache import configured_cache, default_cache, delete_model
+from app_update import REPO_URL
+MODEL_LABELS = {"base": "Sprachmodell", "alignment": "Zeitstempelmodell (Deutsch)",
+                "speaker": "Sprechermodell", "redaction": "Bereinigungsmodell (Qwen)"}
 
-REPO_URL = "https://github.com/g3orgs/meeting2txt"
+
+def storage_label(used):
+    divisor, unit = (1_000_000_000, "GB") if used >= 1_000_000_000 else (1_000_000, "MB")
+    return f"{used / divisor:.2f}".replace(".", ",") + f" {unit}"
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings, parent=None, section="Aufnahme"):
+    def __init__(self, settings, parent=None, section="Aufnahme", *, update_window=None):
         super().__init__(parent)
         self.settings = settings
+        self.update_window = update_window
         self.model_setup_done = False
+        self.models_changed = False
         self.model_scan = None
         self.setWindowTitle("Einstellungen · meeting2txt")
         self.resize(720, 630)
@@ -115,14 +123,25 @@ class SettingsDialog(QDialog):
         cache_actions.addWidget(self.scan_cache_button)
         cache_actions.addStretch()
         layout.addLayout(cache_actions)
-        self.base_model = QLabel("Basismodell: wird geprüft …")
-        self.alignment_model = QLabel("Deutsches Zeitstempelmodell: wird geprüft …")
-        self.speaker_model = QLabel("Sprechermodell: wird geprüft …")
+        self.model_labels = {}
+        self.delete_buttons = {}
+        self.model_files = {}
+        for key, name in MODEL_LABELS.items():
+            row = QHBoxLayout()
+            label = QLabel(name)
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.model_labels[key] = label
+            row.addWidget(label, 1)
+            button = QPushButton("Löschen …")
+            button.setAccessibleName(f"{name} löschen")
+            button.clicked.connect(lambda _, key=key: self.remove_model(key))
+            self.delete_buttons[key] = button
+            row.addWidget(button)
+            layout.addLayout(row)
         self.model_storage = QLabel("Modellcache: wird geprüft …")
-        for widget in (self.base_model, self.alignment_model, self.speaker_model, self.model_storage):
-            widget.setWordWrap(True)
-            widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            layout.addWidget(widget)
+        self.model_storage.setWordWrap(True)
+        layout.addWidget(self.model_storage)
         layout.addSpacing(10)
         layout.addWidget(QLabel("Basistranskription"))
         base_hint = QLabel("Sprachmodell etwa 486 MB, deutsches Zeitstempelmodell etwa 378 MB, "
@@ -147,6 +166,9 @@ class SettingsDialog(QDialog):
         model_row.addWidget(self.model_button)
         model_row.addStretch()
         layout.addLayout(model_row)
+        self.redaction_download_button = QPushButton("Bereinigungsmodell herunterladen (ca. 3,1 GB) …")
+        self.redaction_download_button.clicked.connect(self.setup_redaction_model)
+        layout.addWidget(self.redaction_download_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self.model_message = QLabel("")
         self.model_message.setWordWrap(True)
         layout.addWidget(self.model_message)
@@ -164,9 +186,11 @@ class SettingsDialog(QDialog):
         self.save_button.setEnabled(False)
         self.model_button.setEnabled(False)
         self.base_download_button.setEnabled(False)
-        self.base_model.setText("Basismodell: wird gesucht …")
-        self.alignment_model.setText("Deutsches Zeitstempelmodell: wird gesucht …")
-        self.speaker_model.setText("Sprechermodell: wird gesucht …")
+        self.redaction_download_button.setEnabled(False)
+        self.model_files = {}
+        for key, label in self.model_labels.items():
+            label.setText(f"{MODEL_LABELS[key]} · wird geprüft …")
+            self.delete_buttons[key].setEnabled(False)
         self.model_storage.setText("Modellcache: wird geprüft …")
         process = QProcess(self)
         self.model_scan = process
@@ -198,28 +222,60 @@ class SettingsDialog(QDialog):
         try:
             result = json.loads(bytes(process.readAllStandardOutput()))
             self.cache_folder.setText(result["cache"])
-            for key, widget in (("base", self.base_model), ("speaker", self.speaker_model)):
-                name = result["names"][key]
-                path = result["models"][key]
-                widget.setText(f"{name}: {'gefunden' if path else 'nicht gefunden'}")
-                widget.setToolTip(path or f"Im Cache {result['cache']} nicht gefunden")
-            alignment = result.get("alignment")
-            self.alignment_model.setText("Deutsches Zeitstempelmodell: " +
-                                         ("gefunden" if alignment else "nicht gefunden"))
-            self.alignment_model.setToolTip(alignment or "Torchaudio-Cache prüfen")
-            used = result["storage_bytes"]
-            divisor, unit = (1_000_000_000, "GB") if used >= 1_000_000_000 else (1_000_000, "MB")
-            size = f"{used / divisor:.2f}".replace(".", ",")
-            self.model_storage.setText(f"Modellcache: {size} {unit} belegt")
+            ready = {**result["models"], "alignment": result["alignment"], "redaction": result["redaction"]}
+            self.model_files = result["model_storage"]
+            for key, label in self.model_labels.items():
+                entry = self.model_files[key]
+                state = "bereit" if ready[key] else "unvollständig" if entry["present"] else "nicht geladen"
+                label.setText(f"{MODEL_LABELS[key]} · {state} · {storage_label(entry['bytes'])} belegt")
+                label.setToolTip(entry["path"])
+                self.delete_buttons[key].setEnabled(entry["present"])
+            self.redaction_download_button.setEnabled(not ready["redaction"])
+            self.model_storage.setText(f"Modellcache gesamt: {storage_label(result['storage_bytes'])} belegt")
             self.model_storage.setToolTip("Sprach-, Zeitstempel-, Sprecher- und Bereinigungsmodelle "
                                           "sowie lokale NLTK-Sprachdaten. Basierend auf belegten Dateiblöcken.")
         except (ValueError, KeyError, TypeError):
             detail = bytes(process.readAllStandardError()).decode(errors="replace").strip()
-            self.base_model.setText("Modellscan fehlgeschlagen: " + (detail or "Ordner prüfen."))
-            self.alignment_model.setText("")
-            self.speaker_model.setText("")
-            self.model_storage.setText("")
+            self.model_storage.setText("Modellscan fehlgeschlagen: " + (detail or "Ordner prüfen."))
         process.deleteLater()
+
+    def remove_model(self, key):
+        if key not in self.model_files:
+            return
+        owner = self.parent()
+        transcript = getattr(owner, "transcript_dialog", None) or owner
+        if getattr(transcript, "process", None):
+            self.model_message.setText("Beende zuerst den laufenden Transkriptionsauftrag.")
+            return
+        entry = self.model_files[key]
+        answer = QMessageBox.question(
+            self, "Modell löschen",
+            f"{MODEL_LABELS[key]} ({storage_label(entry['bytes'])}) aus dem lokalen Cache löschen?\n\n"
+            f"{entry['path']}\n\nDieser Cache kann auch von anderen Programmen genutzt werden.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            try:
+                delete_model(self.cache_folder.text(), key)
+            except (OSError, ValueError) as error:
+                self.model_message.setText(f"Löschen fehlgeschlagen: {error}")
+            else:
+                self.models_changed = True
+                self.model_message.setText(f"{MODEL_LABELS[key]} gelöscht.")
+            self.scan_cache()
+
+    def setup_redaction_model(self):
+        from transcription_ui import python_for_whisperx
+
+        python = python_for_whisperx(self.settings)
+        if not python or not python.is_file() or not os.access(python, os.X_OK):
+            self.model_message.setText("WhisperX-Umgebung fehlt. Bitte die Installation erneut ausführen.")
+            return
+        if RedactionModelSetupDialog(python, self, cache_dir=self.cache_folder.text()).exec():
+            self.models_changed = True
+            self.model_message.setText("Bereinigungsmodell ist bereit.")
+            self.settings.setValue("models/hf_hub_cache", self.cache_folder.text())
+            self.settings.sync()
+        self.scan_cache()
 
     def closeEvent(self, event):
         self.stop_model_scan()
@@ -301,12 +357,43 @@ class SettingsDialog(QDialog):
         layout.addWidget(title)
         layout.addWidget(QLabel(f"Version {VERSION}"))
         layout.addWidget(QLabel("Lokale Aufnahme und Transkription"))
-        repository = QLabel(f'<a href="{REPO_URL}">meeting2txt auf GitHub</a>')
+        repository = QLabel(f'<a href="{REPO_URL}">{REPO_URL}</a>')
         repository.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         repository.setOpenExternalLinks(True)
+        repository.setWordWrap(True)
         layout.addWidget(repository)
+        copy_link = QPushButton("Link kopieren")
+        copy_link.clicked.connect(lambda: QApplication.clipboard().setText(REPO_URL))
+        layout.addWidget(copy_link, alignment=Qt.AlignmentFlag.AlignLeft)
+        if self.update_window:
+            row = QHBoxLayout()
+            self.check_update_button = QPushButton("Nach Updates suchen")
+            self.check_update_button.clicked.connect(self.update_window.check_for_update)
+            self.install_update_button = QPushButton("Update installieren …")
+            self.install_update_button.clicked.connect(self.install_update)
+            row.addWidget(self.check_update_button)
+            row.addWidget(self.install_update_button)
+            row.addStretch()
+            layout.addLayout(row)
+            self.update_result = QLabel()
+            self.update_result.setWordWrap(True)
+            layout.addWidget(self.update_result)
+            self.update_window.update_state_changed.connect(self.show_update_state)
+            self.finished.connect(lambda _: self.update_window.update_state_changed.disconnect(self.show_update_state))
+            self.show_update_state()
         layout.addStretch()
         return page
+
+    def show_update_state(self):
+        checking = self.update_window.update_check is not None
+        self.check_update_button.setEnabled(not checking)
+        self.install_update_button.setVisible(bool(self.update_window.available_update))
+        self.install_update_button.setEnabled(not checking)
+        self.update_result.setText(self.update_window.update_status)
+
+    def install_update(self):
+        self.reject()
+        QTimer.singleShot(0, self.update_window, self.update_window.offer_update)
 
     def help_page(self):
         guide = QTextBrowser()

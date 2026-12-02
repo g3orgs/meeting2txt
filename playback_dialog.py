@@ -5,9 +5,9 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt, QTimer
+from PySide6.QtCore import QProcess, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QSlider, QStyle, QVBoxLayout
+from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QSlider, QStyle, QVBoxLayout, QWidget
 
 from cyber_button import CyberButton
 from speaker_names import apply_names, load_assignments
@@ -59,11 +59,13 @@ class SeekSlider(QSlider):
             super().mouseReleaseEvent(event)
 
 
-class PlaybackDialog(QDialog):
-    def __init__(self, recording, parent=None):
+class PlaybackControls(QWidget):
+    position_changed = Signal(int)
+    transcript_requested = Signal()
+
+    def __init__(self, paths, track_names, parent=None, *, standalone=False):
         super().__init__(parent)
-        self.setWindowTitle(recording.title or "Aufnahme anhören")
-        self.resize(500, 140)
+        self.paths = paths
         self.temp = tempfile.TemporaryDirectory(prefix="meeting2txt-play-")
         self.audio_path = Path(self.temp.name) / "wiedergabe.wav"
         self.duration = self.position = 0
@@ -71,13 +73,14 @@ class PlaybackDialog(QDialog):
         self.play_start = 0
         self.segments = []
         layout = QVBoxLayout(self)
-        self.status = QLabel("Wiedergabe wird vorbereitet …")
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         tracks = QHBoxLayout()
         self.tracks = []
-        for track in recording.tracks:
-            checkbox = QCheckBox("Mikrofon" if track == "Mikro" else "Gesprächston")
+        for track in track_names:
+            checkbox = QCheckBox(track)
             checkbox.setChecked(True)
             checkbox.toggled.connect(self.change_tracks)
             self.tracks.append(checkbox)
@@ -94,7 +97,6 @@ class PlaybackDialog(QDialog):
         layout.addWidget(self.slider)
         row = QHBoxLayout()
         self.toggle = CyberButton("Abspielen")
-        self.toggle.setEnabled(False)
         self.toggle.clicked.connect(self.toggle_playback)
         row.addWidget(self.toggle)
         row.addStretch()
@@ -105,10 +107,11 @@ class PlaybackDialog(QDialog):
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.reset_playback)
         row.insertWidget(1, self.stop_button)
-        transcript_button = CyberButton("Transscript")
-        transcript_button.setToolTip("Zum Transkriptfenster dieser Aufnahme wechseln")
-        transcript_button.clicked.connect(self.accept)
-        row.insertWidget(2, transcript_button)
+        if standalone:
+            transcript_button = CyberButton("Transscript")
+            transcript_button.setToolTip("Zum Transkriptfenster dieser Aufnahme wechseln")
+            transcript_button.clicked.connect(self.transcript_requested)
+            row.insertWidget(2, transcript_button)
         self.subtitle = QLabel()
         self.subtitle.setTextFormat(Qt.TextFormat.PlainText)
         self.subtitle.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse |
@@ -126,6 +129,8 @@ class PlaybackDialog(QDialog):
                             (Qt.Key.Key_Right, lambda: self.skip(15000)),
                             (Qt.Key.Key_Space, self.toggle_playback)):
             shortcut = QShortcut(QKeySequence(key), self)
+            if not standalone:
+                shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(action)
         self.player = QProcess(self)
@@ -135,19 +140,14 @@ class PlaybackDialog(QDialog):
         self.encoder = QProcess(self)
         self.encoder.finished.connect(self.prepared)
         self.encoder.errorOccurred.connect(self.process_error)
-        self.finished.connect(self.cleanup)
-        self.transcript_executor = ThreadPoolExecutor(max_workers=1)
-        self.transcript = self.transcript_executor.submit(playback_transcript, recording)
-        self.transcript_timer = QTimer(self)
-        self.transcript_timer.setInterval(100)
-        self.transcript_timer.timeout.connect(self.collect_transcript)
-        self.transcript_timer.start()
 
-        args = ["-nostdin", "-loglevel", "error"]
-        paths = recording.paths
-        for path in paths:
+    def prepare(self):
+        self.status.setText("Wiedergabe wird vorbereitet …")
+        self.toggle.setEnabled(False)
+        args = ["-nostdin", "-loglevel", "error", "-y"]
+        for path in self.paths:
             args.extend(["-i", str(path.resolve())])
-        if len(paths) == 2:
+        if len(self.paths) == 2:
             # Keep each mono track on its own channel so switching does not
             # require rebuilding the timeline. amix pads the shorter input.
             args.extend(["-filter_complex",
@@ -156,6 +156,7 @@ class PlaybackDialog(QDialog):
         self.encoder.start("ffmpeg", [*args, "-vn", "-c:a", "pcm_s16le", str(self.audio_path)])
 
     def prepared(self, code, _status):
+        self.toggle.setEnabled(True)
         if code:
             self.status.setText("Wiedergabe konnte nicht vorbereitet werden.")
             return
@@ -176,14 +177,14 @@ class PlaybackDialog(QDialog):
             self.play()
 
     def change_tracks(self, *_):
-        if not self.duration:
-            return
+        enabled = any(track.isChecked() for track in self.tracks)
+        self.toggle.setEnabled(enabled and self.encoder.state() == QProcess.ProcessState.NotRunning)
         playing = self.is_playing()
         self.stop()
-        enabled = any(track.isChecked() for track in self.tracks)
-        self.toggle.setEnabled(enabled)
         self.show_subtitle(self.position)
-        self.status.setText("Aufnahme" if enabled else "Wähle mindestens eine Tonspur.")
+        self.position_changed.emit(self.position)
+        if self.encoder.state() == QProcess.ProcessState.NotRunning:
+            self.status.setText("" if enabled else "Wähle mindestens eine Tonspur.")
         if enabled and playing and self.position < self.duration:
             self.play()
 
@@ -200,17 +201,7 @@ class PlaybackDialog(QDialog):
             return f"{minutes:02d}:{seconds:02d}"
         self.clock.setText(f"{stamp(value)} / {stamp(self.duration)}")
         self.show_subtitle(value)
-
-    def collect_transcript(self):
-        if not self.transcript.done():
-            return
-        self.transcript_timer.stop()
-        try:
-            self.segments = self.transcript.result()
-        except (OSError, ValueError, RuntimeError):
-            return
-        self.subtitle.setVisible(bool(self.segments))
-        self.show_subtitle(self.position)
+        self.position_changed.emit(value)
 
     def show_subtitle(self, value):
         if not self.segments:
@@ -244,6 +235,9 @@ class PlaybackDialog(QDialog):
 
     def toggle_playback(self):
         if not self.toggle.isEnabled():
+            return
+        if not self.duration:
+            self.prepare()
             return
         if self.is_playing():
             self.stop()
@@ -288,6 +282,7 @@ class PlaybackDialog(QDialog):
         if error == QProcess.ProcessError.FailedToStart:
             self.status.setText("Wiedergabe konnte nicht gestartet werden.")
             self.toggle.setText("Abspielen")
+            self.toggle.setEnabled(any(track.isChecked() for track in self.tracks))
 
     def stop(self):
         if self.is_playing():
@@ -298,12 +293,46 @@ class PlaybackDialog(QDialog):
         self.stop()
         self.set_position(0)
 
-    def cleanup(self, _result):
-        self.transcript_timer.stop()
-        self.transcript_executor.shutdown(wait=False, cancel_futures=True)
+    def cleanup(self):
         if self.encoder.state() != QProcess.ProcessState.NotRunning:
             self.encoder.blockSignals(True)
             self.encoder.kill()
             self.encoder.waitForFinished(1000)
         self.stop()
         self.temp.cleanup()
+
+
+class PlaybackDialog(QDialog):
+    def __init__(self, recording, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(recording.title or "Aufnahme anhören")
+        self.resize(500, 140)
+        layout = QVBoxLayout(self)
+        names = ["Mikrofon" if track == "Mikro" else "Gesprächston" for track in recording.tracks]
+        self.controls = PlaybackControls(recording.paths, names, self, standalone=True)
+        self.controls.transcript_requested.connect(self.accept)
+        layout.addWidget(self.controls)
+        self.transcript_executor = ThreadPoolExecutor(max_workers=1)
+        self.transcript = self.transcript_executor.submit(playback_transcript, recording)
+        self.transcript_timer = QTimer(self)
+        self.transcript_timer.setInterval(100)
+        self.transcript_timer.timeout.connect(self.collect_transcript)
+        self.transcript_timer.start()
+        self.finished.connect(self.cleanup)
+        self.controls.prepare()
+
+    def collect_transcript(self):
+        if not self.transcript.done():
+            return
+        self.transcript_timer.stop()
+        try:
+            self.controls.segments = self.transcript.result()
+        except (OSError, ValueError, RuntimeError):
+            return
+        self.controls.subtitle.setVisible(bool(self.controls.segments))
+        self.controls.show_subtitle(self.controls.position)
+
+    def cleanup(self):
+        self.transcript_timer.stop()
+        self.transcript_executor.shutdown(wait=False, cancel_futures=True)
+        self.controls.cleanup()

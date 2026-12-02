@@ -6,7 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, Qt, QTimer, QUrl
+from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
@@ -18,7 +18,6 @@ from cyber_button import CyberButton as QPushButton
 from audio import Audio, RATE, sources
 from app_update import REPO_URL
 from recording import Recording, recordings
-from playback_dialog import PlaybackDialog
 from project_file import ensure_project
 from audio_formats import selected_format, selected_quality
 from transcribe_worker import AUDIO_EXTENSIONS
@@ -94,6 +93,7 @@ class Source(QWidget):
 
 
 class Window(QMainWindow):
+    update_state_changed = Signal()
     def __init__(self):
         super().__init__()
         self.setWindowTitle("meeting2txt")
@@ -110,6 +110,8 @@ class Window(QMainWindow):
         self.capture_error = ""
         self.startup_check = None
         self.update_check = None
+        self.available_update = None
+        self.update_status = ""
         self.pending_update = None
         self.history_probe = None
         self.audio = Audio(self)
@@ -219,10 +221,9 @@ class Window(QMainWindow):
         self.history.currentItemChanged.connect(self.controls)
         layout.addWidget(self.history, 1)
         history_row = QHBoxLayout()
-        self.transcribe_button = button("Transkribieren …", self.open_selected_transcript)
+        self.transcribe_button = button("Anhören / Transkribieren …", self.open_selected_transcript)
         self.rename = button("Titel ändern …", self.rename_recording)
-        self.play_meeting = button("Aufnahme anhören …", self.play_recording)
-        for widget in (self.play_meeting, self.transcribe_button, self.rename):
+        for widget in (self.transcribe_button, self.rename):
             history_row.addWidget(widget)
         history_row.addStretch()
         layout.addLayout(history_row)
@@ -244,24 +245,42 @@ class Window(QMainWindow):
         QTimer.singleShot(0, self.check_first_start_models)
 
     def check_for_update(self):
+        if self.update_check:
+            return
         process = QProcess(self)
         self.update_check = process
-        process.finished.connect(self.update_checked)
+        self.update_status = "Suche nach neuer Version …"
+        self.update_state_changed.emit()
+        process.finished.connect(lambda code, _: self.update_checked(code))
+        process.errorOccurred.connect(lambda error: self.update_checked(-1)
+                                     if error == QProcess.ProcessError.FailedToStart else None)
         process.start(sys.executable, [str(Path(__file__).with_name("app_update.py")), "check", VERSION])
 
-    def update_checked(self, code, _status):
+    def update_checked(self, code):
         process, self.update_check = self.update_check, None
+        if process is None:
+            return
         try:
-            if code == 0:
-                self.available_update = json.loads(bytes(process.readAllStandardOutput()))
-                self.update_link.setToolTip(f"meeting2txt {self.available_update['version']} von GitHub")
-                self.update_link.show()
+            if code != 0:
+                raise ValueError("Update-Prüfung fehlgeschlagen")
+            output = bytes(process.readAllStandardOutput()).strip()
+            self.available_update = json.loads(output) if output else None
+            if self.available_update:
+                version = self.available_update["version"]
+                self.update_link.setToolTip(f"meeting2txt {version} von GitHub")
+                self.update_status = f"Version {version} ist verfügbar."
+            else:
+                self.update_status = f"Version {VERSION} ist aktuell."
+            self.update_link.setVisible(bool(self.available_update))
         except (ValueError, KeyError, TypeError):
-            pass
+            self.update_status = "GitHub konnte nicht auf eine neue Version geprüft werden."
         finally:
             process.deleteLater()
+            self.update_state_changed.emit()
 
     def offer_update(self):
+        if not self.available_update:
+            return
         if self.session or (self.transcript_dialog and
                             (self.transcript_dialog.process or self.transcript_dialog.file_tasks)):
             self.status.setText("Bitte Aufnahme oder Transkriptionsauftrag vor dem Update beenden.")
@@ -452,7 +471,7 @@ class Window(QMainWindow):
             self.controls()
 
     def show_settings_menu(self):
-        dialog = SettingsDialog(self.settings, self)
+        dialog = SettingsDialog(self.settings, self, update_window=self)
         if dialog.exec():
             apply_theme(self.settings)
             for source in (self.mic, self.output):
@@ -461,6 +480,8 @@ class Window(QMainWindow):
                 source.display(source.peak)
             if self.transcript_dialog:
                 self.transcript_dialog.update_speaker_choices()
+        if self.transcript_dialog and (dialog.model_setup_done or dialog.models_changed):
+            self.transcript_dialog.check_models()
 
     def load_sources(self):
         try:
@@ -523,16 +544,21 @@ class Window(QMainWindow):
                        self.mute_mic, self.mute_output):
             widget.setEnabled(not busy)
         self.record.setText("Stopp" if busy else "Aufnahme starten")
+        role = "recordActive" if busy else "record"
+        if self.record.objectName() != role:
+            self.record.setObjectName(role)
+            self.record.style().unpolish(self.record)
+            self.record.style().polish(self.record)
+            self.record.update()
         self.record.setEnabled(self.audio.writing if busy else self.audio.ready and bool(self.folder.text())
                                and not (self.mute_mic.isChecked() and self.mute_output.isChecked()))
         self.probe.setEnabled(not busy and self.audio.ready)
         for widget in self.listen:
             widget.setEnabled(not busy and bool(self.probe_paths))
-        self.play_meeting.setEnabled(not busy and self.selected() is not None)
         dialog = self.transcript_dialog
         working = dialog is not None and dialog.process is not None
         self.rename.setEnabled(not busy and bool(self.selected()) and not (working and dialog.source == self.selected()))
-        self.transcribe_button.setText("Laufenden Auftrag anzeigen" if working else "Transkribieren …")
+        self.transcribe_button.setText("Laufenden Auftrag anzeigen" if working else "Anhören / Transkribieren …")
         self.transcribe_button.setEnabled(working or bool(self.selected()))
         self.import_button.setEnabled(not working)
 
@@ -606,16 +632,6 @@ class Window(QMainWindow):
     def play_probe(self, index):
         if self.probe_paths:
             self.play(self.probe_paths[index])
-
-    def play_recording(self):
-        if entry := self.selected():
-            self.stop_playback()
-            dialog = PlaybackDialog(entry, self)
-            try:
-                if dialog.exec():
-                    self.open_transcript(entry)
-            finally:
-                dialog.deleteLater()
 
     def play(self, path):
         self.stop_playback()

@@ -4,19 +4,22 @@ import json
 import os
 import shutil
 import sys
+from bisect import bisect_right
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from itertools import accumulate
 from pathlib import Path
 
 from PySide6.QtCore import QElapsedTimer, QProcess, QProcessEnvironment, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QPalette, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
-    QPlainTextEdit, QProgressBar, QSpinBox, QVBoxLayout,
+    QPlainTextEdit, QProgressBar, QSpinBox, QTextEdit, QVBoxLayout,
 )
 from cyber_button import CyberButton as QPushButton
 
 from cpu_limits import max_transcription_threads
+from playback_dialog import PlaybackControls
 from recording import Recording
 from redaction_dialog import RedactionDialog
 from settings_dialog import SettingsDialog
@@ -184,6 +187,16 @@ class TranscriptDialog(QDialog):
         bottom.addWidget(self.redact_button)
         bottom.addStretch()
         layout.addLayout(bottom)
+        track_names = (["Mikrofon" if track == "Mikro" else "Gesprächston" for track in source.tracks]
+                       if isinstance(source, Recording) else ["Audiodatei"])
+        self.playback = PlaybackControls(self.paths, track_names, self)
+        self.playback.position_changed.connect(self.follow_playback)
+        self.finished.connect(self.playback.cleanup)
+        layout.addWidget(self.playback)
+        self.playback_segments = []
+        self.playback_starts = []
+        self.playback_ends = []
+        self.playback_rows = None
         self.job_status.setText("Gespeicherte Transkripte werden geprüft …")
         self.reload_results(prefer_speakers=True, finished=self.initial_results, verify_audio=True)
         self.check_models()
@@ -316,14 +329,56 @@ class TranscriptDialog(QDialog):
 
     def show_variant(self, *_):
         self.draft_label.hide()
-        enriched = self.variant.currentData()
         self.update_speaker_choices()
+        self.render_preview()
+        self.controls()
+
+    def render_preview(self):
+        enriched = self.variant.currentData()
+        segments = self.display_result(self.results[enriched]) if enriched is not None else []
+        self.playback_segments = sorted(
+            (segment for segment in segments if segment["text"].strip()),
+            key=lambda segment: (segment["start"], segment["track"]),
+        )
+        self.playback_starts = [segment["start"] for segment in self.playback_segments]
+        self.playback_ends = list(accumulate((segment["end"] for segment in self.playback_segments), max))
+        self.playback_rows = None
+        self.preview.setExtraSelections([])
         if enriched is None:
             self.preview.clear()
         else:
-            text = render_result(self.display_result(self.results[enriched]), "txt")
-            self.preview.setPlainText(text.rstrip() or "Keine Sprache erkannt.")
-        self.controls()
+            self.preview.setPlainText(render_result(segments, "txt").rstrip() or "Keine Sprache erkannt.")
+        if self.playback.duration:
+            self.follow_playback(self.playback.position)
+
+    def follow_playback(self, milliseconds):
+        if not self.playback_segments:
+            return
+        seconds = milliseconds / 1000
+        end = bisect_right(self.playback_starts, seconds)
+        first = bisect_right(self.playback_ends, seconds, hi=end)
+        rows = tuple(index for index, segment in enumerate(self.playback_segments[first:end], first)
+                     if seconds < segment["end"] and self.playback.tracks[segment["track"]].isChecked())
+        anchor = rows[0] if rows else max(0, end - 1)
+        if self.playback_rows == (rows, anchor):
+            return
+        self.playback_rows = rows, anchor
+        document = self.preview.document()
+        palette = self.preview.palette()
+        highlights = []
+        for index in rows:
+            highlight = QTextEdit.ExtraSelection()
+            highlight.cursor = QTextCursor(document.findBlockByNumber(index))
+            highlight.cursor.select(QTextCursor.SelectionType.BlockUnderCursor)
+            highlight.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
+            highlight.format.setBackground(palette.brush(QPalette.ColorRole.Highlight))
+            highlight.format.setForeground(palette.brush(QPalette.ColorRole.HighlightedText))
+            highlights.append(highlight)
+        self.preview.setExtraSelections(highlights)
+        original_cursor = self.preview.textCursor()
+        if not original_cursor.hasSelection():
+            self.preview.setTextCursor(QTextCursor(document.findBlockByNumber(anchor)))
+            self.preview.ensureCursorVisible()
 
     def display_result(self, result):
         return apply_names(result, self.assignments) if self.variant.currentData() else result
@@ -379,7 +434,7 @@ class TranscriptDialog(QDialog):
             self.job_status.setText(str(error))
             return
         self.assignments = updated
-        self.preview.setPlainText(render_result(self.display_result(self.results[True]), "txt").rstrip())
+        self.render_preview()
 
     def show_elapsed(self):
         minutes, seconds = divmod(self.elapsed.elapsed() // 1000, 60)
@@ -399,12 +454,13 @@ class TranscriptDialog(QDialog):
             self.cpu_label.setText("")
 
     def setup_speaker_model(self):
-        dialog = SettingsDialog(self.settings, self, section="Modelle")
+        dialog = SettingsDialog(self.settings, self, section="Modelle", update_window=self.parent())
         saved = dialog.exec()
         if saved:
             self.update_speaker_choices()
         if dialog.model_setup_done:
             self.job_status.setText("Sprechermodell ist bereit. Sprecherzuordnung kann gestartet werden.")
+        if dialog.model_setup_done or dialog.models_changed:
             self.check_models()
 
     def run(self):

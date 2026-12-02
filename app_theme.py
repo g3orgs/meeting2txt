@@ -87,6 +87,10 @@ def apply_theme(settings, app=None):
         QPushButton#record:hover, QPushButton#primary:hover { background: %(accent_hover)s; }
         QPushButton:disabled, QPushButton#record:disabled, QPushButton#primary:disabled {
             background: %(disabled)s; color: %(disabled_text)s; border-color: %(border)s; }
+        QPushButton#recordActive { background: #b91c1c; border-color: #ef4444;
+            color: #ffffff; font-weight: bold; }
+        QPushButton#recordActive:hover { background: #a51616; }
+        QPushButton#recordActive:disabled { background: #802626; color: #ffffff; }
         QListWidget::item { padding: 5px; border-radius: %(small_radius)s; }
         QListWidget::item:selected, QTableWidget::item:selected {
             background: %(selected)s; color: %(selected_text)s; }
@@ -106,6 +110,6 @@ def apply_theme(settings, app=None):
         %(cyber_button_style)s
     """ % {**c, "checkbox_border": checkbox_border, "check_icon": check_icon,
            "radius": radius, "small_radius": "0px" if name == "cyberpunk" else "4px",
-           "cyber_button_style": "CyberButton, CyberButton#record, CyberButton#primary { "
+           "cyber_button_style": "CyberButton, CyberButton#record, CyberButton#recordActive, CyberButton#primary { "
                                   "background: transparent; border: 0; padding: 8px 12px; }"
                                   if name == "cyberpunk" else ""})

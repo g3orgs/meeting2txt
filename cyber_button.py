@@ -35,10 +35,14 @@ class CyberButton(QPushButton):
         outline.closeSubpath()
 
         enabled = self.isEnabled()
+        recording = self.objectName() == "recordActive"
         primary = self.objectName() in ("record", "primary")
         hovered = self.underMouse()
         pressed = self.isDown()
-        if not enabled:
+        if recording:
+            fill = QColor(("#a51616" if hovered else "#b91c1c") if enabled else "#802626")
+            border, ink = QColor("#ef4444"), QColor("#ffffff")
+        elif not enabled:
             fill, border, ink = QColor("#13242d"), QColor("#45616c"), QColor("#a7bdc4")
         elif primary:
             fill = QColor("#67e8f9" if hovered else "#22d3ee")
@@ -54,7 +58,7 @@ class CyberButton(QPushButton):
         painter.setPen(QPen(border, 1.5))
         painter.drawPath(outline)
         if enabled and hovered:
-            glow = QColor("#22d3ee")
+            glow = QColor("#fca5a5" if recording else "#22d3ee")
             glow.setAlpha(65)
             painter.setPen(QPen(glow, 3))
             painter.drawLine(QPointF(cut + 3, 3), QPointF(width - 6, 3))

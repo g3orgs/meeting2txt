@@ -55,7 +55,7 @@ def exercise():
     sys.path.insert(0, str(Path.cwd()))
     from meeting2txt import QApplication, QFileDialog, QInputDialog, Window
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QLabel
+    from PySide6.QtWidgets import QLabel, QPushButton
     from PySide6.QtGui import QDesktopServices
     from recording import Recording
     from redaction_dialog import RedactionDialog
@@ -79,6 +79,25 @@ def exercise():
     assert any('href="https://github.com/g3orgs/meeting2txt"' in label.text()
                and label.openExternalLinks() for label in version_page.findChildren(QLabel))
     help_dialog.close()
+    with patch.object(window, "check_for_update") as check_update, \
+            patch.object(window, "offer_update") as offer_update:
+        versions = SettingsDialog(window.settings, window, section="Version", update_window=window)
+        versions.show()
+        assert any(label.text() == f"Version {VERSION}" for label in versions.findChildren(QLabel))
+        next(button for button in versions.findChildren(QPushButton) if button.text() == "Link kopieren").click()
+        assert app.clipboard().text() == "https://github.com/g3orgs/meeting2txt"
+        versions.check_update_button.click()
+        check_update.assert_called_once()
+        update_process = Mock()
+        update_process.readAllStandardOutput.return_value = b'{"version":"9.0.0","commit":"test"}'
+        window.update_check = update_process
+        window.update_checked(0)
+        assert versions.update_result.text() == "Version 9.0.0 ist verfügbar."
+        assert versions.install_update_button.isVisible() and window.update_link.isVisible()
+        versions.install_update_button.click()
+        app.processEvents()
+        offer_update.assert_called_once()
+        assert not versions.isVisible()
     window.settings.setValue("models/base_prompt_shown", False)
     fake_check = Mock()
     fake_check.readAllStandardOutput.return_value = b'{"base":{"ready":false}}'

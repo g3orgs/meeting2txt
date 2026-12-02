@@ -23,6 +23,14 @@ def storage_bytes(*directories):
 
 
 class BaseModelSetupDialog(QDialog):
+    worker = "prepare_models.py"
+    title = "Basismodelle einrichten"
+    description = (
+        "Für die lokale Transkription fehlen noch Modelldateien. "
+        "Das Sprachmodell benötigt etwa 486 MB, das deutsche Zeitstempelmodell "
+        "etwa 378 MB; kleine Sprachdaten kommen hinzu. Vorhandene Dateien werden "
+        "weiterverwendet. Nach dem Download arbeitet die Transkription offline.")
+
     def __init__(self, python, parent=None, cache_dir=None):
         super().__init__(parent)
         self.python = python
@@ -32,14 +40,10 @@ class BaseModelSetupDialog(QDialog):
         self.last_bytes = 0
         self.last_time = 0.0
         self.error = ""
-        self.setWindowTitle("Basismodelle einrichten")
+        self.setWindowTitle(self.title)
         self.resize(570, 260)
         layout = QVBoxLayout(self)
-        description = QLabel(
-            "Für die lokale Transkription fehlen noch Modelldateien. "
-            "Das Sprachmodell benötigt etwa 486 MB, das deutsche Zeitstempelmodell "
-            "etwa 378 MB; kleine Sprachdaten kommen hinzu. Vorhandene Dateien werden "
-            "weiterverwendet. Nach dem Download arbeitet die Transkription offline.")
+        description = QLabel(self.description)
         description.setWordWrap(True)
         layout.addWidget(description)
         self.stage = QLabel("Jetzt herunterladen oder später unter Einstellungen → Modelle starten.")
@@ -85,12 +89,14 @@ class BaseModelSetupDialog(QDialog):
         process.readyReadStandardOutput.connect(self.read_output)
         process.readyReadStandardError.connect(self.read_error)
         process.finished.connect(self.finished_download)
+        process.errorOccurred.connect(lambda error: self.finished_download(-1)
+                                     if error == QProcess.ProcessError.FailedToStart else None)
         self.download_button.setEnabled(False)
         self.progress.show()
         self.stage.setText("Modelle werden geladen und danach lokal geprüft …")
         self.transfer.setText("0 MB geladen · 0 MB/s")
         self.timer.start()
-        process.start(str(self.python), ["-u", str(Path(__file__).with_name("prepare_models.py")), "--download"])
+        process.start(str(self.python), ["-u", str(Path(__file__).with_name(self.worker)), "--download"])
 
     def read_output(self):
         if not self.process:
@@ -137,3 +143,10 @@ class BaseModelSetupDialog(QDialog):
             self.process.waitForFinished(1500)
             self.process = None
         super().reject()
+
+
+class RedactionModelSetupDialog(BaseModelSetupDialog):
+    worker = "redact_worker.py"
+    title = "Bereinigungsmodell herunterladen"
+    description = ("Das optionale Modell Qwen2.5 1.5B Instruct benötigt etwa 3,1 GB. "
+                   "Nach dem Download sucht es offline nach privaten Transkriptstellen.")

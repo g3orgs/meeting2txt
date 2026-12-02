@@ -1,6 +1,7 @@
 """Find local Hugging Face hub caches used by meeting2txt."""
 import json
 import os
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -13,12 +14,20 @@ MODELS = {
                  "plda/plda.npz", "plda/xvec_transform.npz")),
 }
 ALIGNMENT_FILE = "wav2vec2_voxpopuli_base_10k_asr_de.pt"
+REDACTION_REPOSITORY = "Qwen/Qwen2.5-1.5B-Instruct"
+REDACTION_REVISION = "fb163acb387a011a0cd205b259aa1b253299a05d"
+REDACTION_FILES = ("config.json", "generation_config.json", "model.safetensors",
+                   "tokenizer.json", "tokenizer_config.json", "vocab.json", "merges.txt")
+
+
+def alignment_path():
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    torch_home = Path(os.environ.get("TORCH_HOME") or cache_home / "torch")
+    return torch_home / "hub" / "checkpoints" / ALIGNMENT_FILE
 
 
 def alignment_checkpoint():
-    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    torch_home = Path(os.environ.get("TORCH_HOME") or cache_home / "torch")
-    checkpoint = torch_home / "hub" / "checkpoints" / ALIGNMENT_FILE
+    checkpoint = alignment_path()
     return str(checkpoint) if checkpoint.is_file() else None
 
 
@@ -51,11 +60,31 @@ def model_in_cache(cache, repository, required):
     return None
 
 
+def model_locations(cache):
+    repositories = {key: repo for key, (repo, _) in MODELS.items()}
+    repositories["redaction"] = REDACTION_REPOSITORY
+    return {**{key: cache / ("models--" + repo.replace("/", "--"))
+               for key, repo in repositories.items()}, "alignment": alignment_path()}
+
+
+def redaction_snapshot(cache):
+    snapshot = model_locations(cache)["redaction"] / "snapshots" / REDACTION_REVISION
+    return snapshot if all((snapshot / name).is_file() for name in REDACTION_FILES) else None
+
+
+def delete_model(cache, key):
+    path = model_locations(Path(cache).resolve())[key]
+    if path.is_symlink() or not path.is_dir():
+        path.unlink(missing_ok=True)
+    elif key != "alignment":
+        shutil.rmtree(path)
+    else:
+        raise ValueError(f"Die Checkpoint-Datei ist ein Verzeichnis: {path}")
+
+
 def model_storage_bytes(cache, alignment):
     """Count allocated bytes in the known model caches without following links."""
-    cache_dirs = [cache / ("models--" + repo.replace("/", "--"))
-                  for repo, _ in MODELS.values()]
-    cache_dirs.append(cache / "models--Qwen--Qwen2.5-1.5B-Instruct")
+    cache_dirs = [path for key, path in model_locations(cache).items() if key != "alignment"]
     nltk_roots = [Path.home() / "nltk_data"]
     nltk_roots.extend(Path(path) for path in os.environ.get("NLTK_DATA", "").split(os.pathsep)
                       if path)
@@ -63,21 +92,35 @@ def model_storage_bytes(cache, alignment):
     cache_dirs.extend(root / "tokenizers" / "punkt_tab" for root in nltk_roots)
     if alignment:
         paths.append(Path(alignment))
-    for folder in cache_dirs:
-        for directory, _, files in os.walk(folder):
-            paths.extend(Path(directory) / name for name in files)
+    return allocated_bytes([*paths, *cache_dirs])
+
+
+def allocated_bytes(paths):
     total = 0
     seen = set()
     for path in paths:
-        try:
-            info = path.lstat()
-        except OSError:
-            continue
-        key = info.st_dev, info.st_ino
-        if stat.S_ISREG(info.st_mode) and key not in seen:
-            total += info.st_blocks * 512
-            seen.add(key)
+        files = (Path(dirpath) / name for dirpath, _, names in os.walk(path) for name in names
+                 ) if not path.is_symlink() and path.is_dir() else (path,)
+        for file in files:
+            try:
+                info = file.lstat()
+            except OSError:
+                continue
+            key = info.st_dev, info.st_ino
+            if stat.S_ISREG(info.st_mode) and key not in seen:
+                total += info.st_blocks * 512
+                seen.add(key)
     return total
+
+
+def storage_details(cache, alignment):
+    return {
+        "storage_bytes": model_storage_bytes(cache, alignment),
+        "model_storage": {key: {"path": str(path), "bytes": allocated_bytes([path]),
+                                "present": path.exists() or path.is_symlink()}
+                          for key, path in model_locations(cache).items()},
+        "redaction": str(snapshot) if (snapshot := redaction_snapshot(cache)) else None,
+    }
 
 
 def scan(directory):
@@ -86,7 +129,7 @@ def scan(directory):
     if not root.is_dir():
         return {"cache": str(root), "models": {key: None for key in MODELS},
                 "names": {key: value[0] for key, value in MODELS.items()},
-                "alignment": alignment, "storage_bytes": model_storage_bytes(root, alignment)}
+                "alignment": alignment, **storage_details(root, alignment)}
     candidates = {root}
     for current, directories, _ in os.walk(root):
         path = Path(current)
@@ -103,13 +146,13 @@ def scan(directory):
     for candidate in candidates:
         found = {key: model_in_cache(candidate, repo, required)
                  for key, (repo, required) in MODELS.items()}
-        score = sum(bool(value) for value in found.values())
+        score = sum(bool(value) for value in found.values()) + bool(redaction_snapshot(candidate))
         if best is None or score > best[0] or (score == best[0] and candidate == root):
             best = score, candidate, found
     _, cache, found = best
     return {"cache": str(cache), "models": found,
             "names": {key: value[0] for key, value in MODELS.items()},
-            "alignment": alignment, "storage_bytes": model_storage_bytes(cache, alignment)}
+            "alignment": alignment, **storage_details(cache, alignment)}
 
 
 if __name__ == "__main__":

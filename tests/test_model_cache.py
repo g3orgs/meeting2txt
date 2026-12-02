@@ -10,6 +10,24 @@ import speech
 
 
 class ModelCacheTest(unittest.TestCase):
+    def test_model_sizes_and_individual_deletion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "hub"
+            with patch.dict(os.environ, {"TORCH_HOME": str(Path(directory) / "torch")}):
+                locations = model_cache.model_locations(cache)
+                for key, path in locations.items():
+                    file = path if key == "alignment" else path / "partial"
+                    file.parent.mkdir(parents=True)
+                    file.write_bytes(b"weights")
+                details = model_cache.scan(cache)["model_storage"]
+                self.assertEqual(set(details), set(locations))
+                self.assertTrue(all(entry["bytes"] > 0 for entry in details.values()))
+                model_cache.delete_model(cache, "redaction")
+                self.assertFalse(locations["redaction"].exists())
+                self.assertTrue(all(path.exists() for key, path in locations.items() if key != "redaction"))
+                model_cache.delete_model(cache, "alignment")
+                self.assertFalse(locations["alignment"].exists())
+
     def test_storage_counts_blobs_once_and_excludes_other_repositories(self):
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory)

@@ -4,17 +4,8 @@ import os
 import re
 import sys
 
-from model_cache import default_cache
-
-MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
-REVISION = "fb163acb387a011a0cd205b259aa1b253299a05d"
-FILES = ("config.json", "generation_config.json", "model.safetensors",
-         "tokenizer.json", "tokenizer_config.json", "vocab.json", "merges.txt")
-
-
-def model_path(cache):
-    snapshot = cache / "models--Qwen--Qwen2.5-1.5B-Instruct" / "snapshots" / REVISION
-    return snapshot if all((snapshot / name).is_file() for name in FILES) else None
+from model_cache import (REDACTION_FILES, REDACTION_REPOSITORY, REDACTION_REVISION,
+                         default_cache, redaction_snapshot as model_path)
 
 
 def event(**payload):
@@ -25,7 +16,7 @@ def download():
     from huggingface_hub import snapshot_download
     from transformers import Qwen2ForCausalLM  # noqa: F401 - verify runtime before transfer
 
-    snapshot_download(MODEL, revision=REVISION, allow_patterns=FILES,
+    snapshot_download(REDACTION_REPOSITORY, revision=REDACTION_REVISION, allow_patterns=REDACTION_FILES,
                       cache_dir=default_cache(), token=False)
     if model_path(default_cache()) is None:
         raise RuntimeError("Das Bereinigungsmodell ist unvollständig.")
@@ -111,4 +102,6 @@ if __name__ == "__main__":
             suggest(json.load(sys.stdin))
     except Exception as error:
         event(error=str(error))
+        if sys.argv[1:] == ["--download"]:
+            print(str(error), file=sys.stderr)
         sys.exit(1)
