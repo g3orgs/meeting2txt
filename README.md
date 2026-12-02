@@ -14,7 +14,7 @@ Du willst nach einem Teams-Call schnell nachsehen, was besprochen wurde? Mit **m
 | 👥 | **Stimmen im Gespräch unterscheiden.** Ein optionales Modell erkennt Sprecherwechsel. Erkannte Stimmen kannst du anschließend von **Sprecher 1** oder **Sprecher 2** in die tatsächlichen Namen umbenennen. |
 | 🗂️ | **Aufnahmen wiederfinden.** Die App sortiert Meetings nach Datum und Titel. Audio und Transkript liegen im selben Aufnahmeordner. |
 | 📤 | **Ergebnisse weiterverwenden.** Exportiere das Transkript als Text, als Untertitel in SRT oder WebVTT oder als Textmarken für Audacity. |
-| ▶️ | **Aufnahmen anhören.** Mikrofon und Gesprächston lassen sich im Player einzeln zuschalten. Vorhandene Transkripte erscheinen passend zur Wiedergabe als kopierbare Untertitel. |
+| ▶️ | **Anhören / Transkribieren.** Im Transkriptfenster kannst du Mikrofon und Gesprächston einzeln oder zusammen abspielen. Der Text folgt der Wiedergabe und hebt die aktuelle Zeile hervor. |
 
 ## 🚀 Ausprobieren
 
