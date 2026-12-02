@@ -7,7 +7,7 @@ from PySide6.QtCore import QProcess, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QMessageBox, QStackedWidget, QTableWidget, QTableWidgetItem,
-    QTextBrowser, QVBoxLayout, QWidget,
+    QPlainTextEdit, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 from cyber_button import CyberButton as QPushButton
 
@@ -365,6 +365,9 @@ class SettingsDialog(QDialog):
         copy_link = QPushButton("Link kopieren")
         copy_link.clicked.connect(lambda: QApplication.clipboard().setText(REPO_URL))
         layout.addWidget(copy_link, alignment=Qt.AlignmentFlag.AlignLeft)
+        licenses = QPushButton("Lizenzen …")
+        licenses.clicked.connect(self.show_licenses)
+        layout.addWidget(licenses, alignment=Qt.AlignmentFlag.AlignLeft)
         if self.update_window:
             row = QHBoxLayout()
             self.check_update_button = QPushButton("Nach Updates suchen")
@@ -383,6 +386,36 @@ class SettingsDialog(QDialog):
             self.show_update_state()
         layout.addStretch()
         return page
+
+    def show_licenses(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Lizenzen · meeting2txt")
+        dialog.resize(720, 560)
+        layout = QVBoxLayout(dialog)
+        tabs = QTabWidget()
+        layout.addWidget(tabs)
+        for title, name in (("meeting2txt · Apache 2.0", "LICENSE"),
+                            ("Drittkomponenten", "THIRD_PARTY_NOTICES.md")):
+            try:
+                content = Path(__file__).with_name(name).read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                content = f"[{name} auf GitHub ansehen]({REPO_URL}/blob/main/{name})"
+                widget = QTextBrowser()
+                widget.setOpenExternalLinks(True)
+                widget.setMarkdown(content)
+            else:
+                if name.endswith(".md"):
+                    widget = QTextBrowser()
+                    widget.setOpenExternalLinks(True)
+                    widget.setMarkdown(content.replace("(LICENSE)", f"({REPO_URL}/blob/main/LICENSE)"))
+                else:
+                    widget = QPlainTextEdit(content)
+                    widget.setReadOnly(True)
+            tabs.addTab(widget, title)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
 
     def show_update_state(self):
         checking = self.update_window.update_check is not None

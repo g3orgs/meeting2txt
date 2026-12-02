@@ -21,4 +21,5 @@ __pycache__/
 
 # Versandarchive und Arbeitsdateien
 *.zip
+/meeting2txt-*.tar.gz
 .DS_Store

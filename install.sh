@@ -294,7 +294,7 @@ copy_app() {
     mkdir -p "$app_dir" "$(dirname "$launcher")" || return
     if [[ "$source_dir" != "$app_dir" ]]; then
         cp "$source_dir"/*.py "$source_dir"/*.svg "$source_dir/requirements.txt" \
-           "$source_dir/ANLEITUNG.md" \
+           "$source_dir/ANLEITUNG.md" "$source_dir/LICENSE" "$source_dir/THIRD_PARTY_NOTICES.md" \
            "$source_dir/start.sh" "$source_dir/install.sh" \
            "$source_dir/uninstall.sh" "$app_dir/" || return
     fi

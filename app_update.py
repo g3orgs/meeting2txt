@@ -4,10 +4,10 @@ import json
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 from urllib.request import Request, urlopen
-from zipfile import ZipFile
 
 
 REPOSITORY = "g3orgs/meeting2txt"
@@ -50,21 +50,22 @@ def install(commit, expected_version):
     if not COMMIT.fullmatch(commit):
         raise ValueError("Ungültiger GitHub-Commit.")
     print(f"Lade meeting2txt {expected_version} von GitHub …", flush=True)
-    archive = fetch(f"{REPO_URL}/archive/{commit}.zip", 16_000_000)
-    with tempfile.TemporaryDirectory(prefix="meeting2txt-update-") as directory, ZipFile(io.BytesIO(archive)) as package:
+    archive = fetch(f"{REPO_URL}/archive/{commit}.tar.gz", 16_000_000)
+    with tempfile.TemporaryDirectory(prefix="meeting2txt-update-") as directory, \
+            tarfile.open(fileobj=io.BytesIO(archive), mode="r|gz") as package:
         root = Path(directory)
-        allowed = {"install.sh", "start.sh", "uninstall.sh", "requirements.txt", "ANLEITUNG.md"}
+        allowed = {"install.sh", "start.sh", "uninstall.sh", "requirements.txt", "ANLEITUNG.md",
+                   "LICENSE", "THIRD_PARTY_NOTICES.md"}
         total = 0
-        for item in package.infolist():
-            path = PurePosixPath(item.filename)
-            if item.is_dir() or len(path.parts) != 2 or path.parts[0] != f"meeting2txt-{commit}":
-                continue
-            name = path.name
-            if name in allowed or (name not in {".", ".."} and path.suffix in {".py", ".svg"}):
-                total += item.file_size
-                if total > 16_000_000:
-                    raise ValueError("Das entpackte Update ist zu groß.")
-                (root / name).write_bytes(package.read(item))
+        for item in package:
+            total += item.size
+            if total > 16_000_000:
+                raise ValueError("Das entpackte Update ist zu groß.")
+            path = PurePosixPath(item.name)
+            if (item.isfile() and len(path.parts) == 2 and path.parts[0] == f"meeting2txt-{commit}"
+                    and (path.name in allowed or path.suffix in {".py", ".svg"})):
+                with package.extractfile(item) as source, (root / path.name).open("xb") as target:
+                    target.write(source.read())
         if read_version((root / "speaker_names.py").read_bytes()) != expected_version:
             raise ValueError("Die Paketversion stimmt nicht mit der angekündigten Version überein.")
         subprocess.run(["bash", "install.sh"], cwd=root, check=True)

@@ -29,7 +29,9 @@ class BaseModelSetupDialog(QDialog):
         "Für die lokale Transkription fehlen noch Modelldateien. "
         "Das Sprachmodell benötigt etwa 486 MB, das deutsche Zeitstempelmodell "
         "etwa 378 MB; kleine Sprachdaten kommen hinzu. Vorhandene Dateien werden "
-        "weiterverwendet. Nach dem Download arbeitet die Transkription offline.")
+        "weiterverwendet. Nach dem Download arbeitet die Transkription offline. "
+        "Das deutsche Zeitstempelmodell VoxPopuli ist unter CC BY-NC 4.0 "
+        "für nicht kommerzielle Nutzung lizenziert. Details unter Einstellungen → Version → Lizenzen.")
 
     def __init__(self, python, parent=None, cache_dir=None):
         super().__init__(parent)

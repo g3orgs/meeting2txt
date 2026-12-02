@@ -291,7 +291,7 @@ class Window(QMainWindow):
         update = self.available_update
         if not terminal:
             self.status.setText("Kein Terminal gefunden. Das Update lässt sich auf GitHub herunterladen.")
-            QDesktopServices.openUrl(QUrl(f"{REPO_URL}/archive/{update['commit']}.zip"))
+            QDesktopServices.openUrl(QUrl(f"{REPO_URL}/archive/{update['commit']}.tar.gz"))
             return
         answer = QMessageBox.question(
             self, "meeting2txt aktualisieren",

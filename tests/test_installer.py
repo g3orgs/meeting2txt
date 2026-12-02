@@ -110,6 +110,9 @@ exit 0
         self.assertIn("Audio und Python prüfen", log)
         self.assertTrue((self.data / "meeting2txt/app/install.sh").exists())
         self.assertTrue((self.data / "meeting2txt/app/ANLEITUNG.md").exists())
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+            self.assertEqual((self.data / "meeting2txt/app" / name).read_bytes(),
+                             INSTALLER.with_name(name).read_bytes())
         self.assertTrue(os.access(self.data / "meeting2txt/app/install.sh", os.X_OK))
         self.assertTrue(os.access(self.data / "meeting2txt/app/uninstall.sh", os.X_OK))
         self.assertTrue((self.home / ".local/bin/meeting2txt").is_symlink())

@@ -4,11 +4,16 @@ Lokaler Meeting-Recorder für Linux mit PySide6 und deutscher Offline-Transkript
 
 ## Installation auf Linux
 
-Der Installer unterstützt zunächst Linux auf x86_64. Aus einem vollständigen Projektarchiv starten:
+Der Installer unterstützt Linux auf x86_64. Lade das `tar.gz` unter [GitHub Releases](https://github.com/g3orgs/meeting2txt/releases/latest) herunter und führe im entpackten Ordner aus:
 
 ```sh
 bash install.sh
 ```
+
+Der eigene App-Code ist unter Apache 2.0 lizenziert. Das standardmäßig geladene
+deutsche Zeitstempelmodell VoxPopuli ist unter CC BY-NC 4.0 für nicht
+kommerzielle Nutzung lizenziert. Details findest du unter **Einstellungen →
+Version → Lizenzen** oder in den [Hinweisen zu Drittkomponenten](THIRD_PARTY_NOTICES.md).
 
 Das Skript zeigt jeden der acht Installationsschritte mit einer Nummer wie `[1/8]` sowie grüne, rote und gelbe Statuspunkte. Auch ohne Farbausgabe stehen **OK**, **FEHLER** und **HINWEIS** bei den Meldungen. Details stehen in `~/.local/share/meeting2txt/install.log` (oder unter `XDG_DATA_HOME`). Es installiert fehlende Systemprogramme über `apt`, `dnf` oder `pacman` und fragt nur dafür nach `sudo`. Fehlende FFmpeg-Funktionen versucht es über die passenden Distributionspakete zu ergänzen und prüft sie erneut. Es prüft Python 3.10 bis 3.13, `pactl`, `ffmpeg`/`ffplay`, PulseAudio-Eingabe und die Encoder für Opus, FLAC, MP3 und Ogg Vorbis. Bei einem ungeeigneten Python zeigt es gefundene Interpreter mit Pfad und Version sowie die Distribution an und schreibt diese Diagnose ins Installationsprotokoll. Falls der Paketmanager keine passende Version anbietet, lädt es über `curl` oder `wget` den offiziellen uv-Installer und richtet Python 3.12 unter `~/.local/share/meeting2txt/python` ein. Das System-Python bleibt dabei unverändert; die Dateien entfernt `uninstall.sh` wieder. Danach richtet es zwei getrennte Python-Umgebungen im Benutzerverzeichnis ein: PySide6 für die Oberfläche und WhisperX 3.8.6 mit CPU-PyTorch für die Transkription. Die Sprachmodelle werden erst beim ersten Programmstart angeboten. Für Python-Pakete und Modelle sollten mehrere Gigabyte Speicher und eine stabile Internetverbindung eingeplant werden. Auf anderen Distributionen kann das Skript vorhandene Systemprogramme nutzen; fehlen sie, zeigt es die benötigten Programme an.
 
