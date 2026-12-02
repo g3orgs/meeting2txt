@@ -24,6 +24,10 @@ bash install.sh --dry-run
 bash install.sh --check
 ```
 
+Bei Updates über **Einstellungen → Version** werden die neuen Programmdateien
+zuerst in einem separaten Ordner vorbereitet. Die App übernimmt die neue
+Versionsnummer erst nach erfolgreicher Installationsprüfung.
+
 Nach erfolgreicher Installation startet `~/.local/bin/meeting2txt` die App. Falls dieser Ordner nicht im `PATH` steht, den vollständigen Pfad verwenden. Bei Problemen zeigt `bash ~/.local/share/meeting2txt/app/install.sh --check` fehlende Komponenten; mit `bash ~/.local/share/meeting2txt/app/install.sh` kann die Einrichtung fortgesetzt werden (bei abweichendem `XDG_DATA_HOME` den Pfad anpassen). `bash start.sh` im Projektordner bleibt für die Entwicklung möglich.
 
 Zum Entfernen erst `~/.local/share/meeting2txt/app/uninstall.sh --dry-run` ansehen und dann `~/.local/share/meeting2txt/app/uninstall.sh` ausführen. Die installierte Datei ist ausführbar. Auf einem Projektlaufwerk mit gesperrten Ausführungsrechten kann die Quelldatei weiterhin mit `bash uninstall.sh` gestartet werden. Das Skript zeigt alle betroffenen Pfade und verlangt die Eingabe `DEINSTALLIEREN`. Es löscht App, Startlink, globale Einstellungen und die genau benannten Modellcaches, auch in einem über die Einstellungen gewählten Cache-Ordner. Mit `--keep-models` bleiben die Modellcaches erhalten; sie können auch von anderen Programmen verwendet werden. Projektordner mit Aufnahmen und Transkripten bleiben bestehen.

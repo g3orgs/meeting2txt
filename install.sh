@@ -73,7 +73,6 @@ stage_failed() {
         printf '  Letzte Meldungen aus %s:\n' "$log_file" >&2
         tail -n 25 "$log_file" >&2
     fi
-    [[ -f $app_dir/install.sh ]] && retry_path=$app_dir/install.sh
     printf '  Erneuter Versuch: bash %q\n' "$retry_path" >&2
 }
 
@@ -290,15 +289,43 @@ verify_prerequisites() {
     status ok "Python: $($python --version)"
 }
 
-copy_app() {
-    mkdir -p "$app_dir" "$(dirname "$launcher")" || return
-    if [[ "$source_dir" != "$app_dir" ]]; then
-        cp "$source_dir"/*.py "$source_dir"/*.svg "$source_dir/requirements.txt" \
-           "$source_dir/ANLEITUNG.md" "$source_dir/LICENSE" "$source_dir/THIRD_PARTY_NOTICES.md" \
-           "$source_dir/start.sh" "$source_dir/install.sh" \
-           "$source_dir/uninstall.sh" "$app_dir/" || return
+prepare_app() {
+    local name url
+    stage_dir=$(mktemp -d "$data_dir/.update-XXXXXXXX") || return
+    staged_app="$stage_dir/app"
+    mkdir -- "$staged_app" || return
+    cp "$source_dir"/*.py "$source_dir"/*.svg "$source_dir/requirements.txt" \
+       "$source_dir/ANLEITUNG.md" "$source_dir/start.sh" "$source_dir/install.sh" \
+       "$source_dir/uninstall.sh" "$staged_app/" || return
+    for name in LICENSE THIRD_PARTY_NOTICES.md; do
+        if [[ -s $source_dir/$name ]]; then
+            cp -- "$source_dir/$name" "$staged_app/$name" || return
+        else
+            # Updaters before 4.0.1 did not extract these files.
+            status note "Ergänze $name aus dem GitHub-Release v$app_version."
+            url="https://raw.githubusercontent.com/g3orgs/meeting2txt/v$app_version/$name"
+            if command -v curl >/dev/null 2>&1; then
+                curl -fLSs --max-time 30 "$url" -o "$staged_app/$name" || return
+            else
+                wget -q --timeout=30 -O "$staged_app/$name" "$url" || return
+            fi
+            [[ -s $staged_app/$name ]] || return 1
+        fi
+    done
+    chmod +x "$staged_app/start.sh" "$staged_app/install.sh" "$staged_app/uninstall.sh"
+}
+
+cleanup_installation() {
+    if [[ -n $stage_dir ]]; then
+        if [[ -e $stage_dir/previous || -L $stage_dir/previous ]] &&
+           [[ ! -e $app_dir && ! -L $app_dir ]]; then
+            if ! mv -T -- "$stage_dir/previous" "$app_dir"; then
+                status fail "Vorherige Programmdateien liegen unter $stage_dir/previous."
+                return
+            fi
+        fi
+        rm -rf -- "$stage_dir"
     fi
-    chmod +x "$app_dir/start.sh" "$app_dir/install.sh" "$app_dir/uninstall.sh"
 }
 
 create_environments() {
@@ -341,15 +368,16 @@ gui_check() {
 }
 
 speech_check() {
+    local program_dir=${1:-$app_dir}
     if [[ ! -x $speech_python ]]; then
         echo "WhisperX-Umgebung fehlt: $speech_python"
         return 1
     fi
-    if [[ ! -f $app_dir/prepare_models.py ]]; then
-        echo "Modellprüfung fehlt: $app_dir/prepare_models.py"
+    if [[ ! -f $program_dir/prepare_models.py ]]; then
+        echo "Modellprüfung fehlt: $program_dir/prepare_models.py"
         return 1
     fi
-    "$speech_python" "$app_dir/prepare_models.py" --runtime-check
+    "$speech_python" "$program_dir/prepare_models.py" --runtime-check
 }
 
 check_item() {
@@ -367,26 +395,29 @@ check_item() {
 }
 
 check_installation() {
-    local errors=0 installed_version
-    if ! installed_version=$(read_app_version "$app_dir"); then
-        status fail "Installierte Version nicht lesbar. Paketversion: $app_version."
+    local program_dir=${1:-$app_dir} errors=0 installed_version version_label="Installierte Version"
+    [[ $program_dir != "$app_dir" ]] && version_label="Vorbereitete Version"
+    if ! installed_version=$(read_app_version "$program_dir"); then
+        status fail "$version_label nicht lesbar. Paketversion: $app_version."
         errors=$((errors + 1))
     elif [[ $installed_version != "$app_version" ]]; then
-        status fail "Installierte Version: $installed_version. Paketversion: $app_version."
+        status fail "$version_label: $installed_version. Paketversion: $app_version."
         errors=$((errors + 1))
     else
-        status ok "Installierte Version: $installed_version"
+        status ok "$version_label: $installed_version"
     fi
     check_item "Systemprogramme" system_tools || errors=$((errors + 1))
     check_item "FFmpeg-Formate und PulseAudio-Eingabe" check_ffmpeg || errors=$((errors + 1))
     check_item "Python 3.10–3.13" python_command || errors=$((errors + 1))
     check_item "PySide6-Oberfläche" gui_check || errors=$((errors + 1))
-    check_item "WhisperX-Laufzeitumgebung" speech_check || errors=$((errors + 1))
-    if [[ -L $launcher && $(readlink -- "$launcher") == "$app_dir/start.sh" ]]; then
-        status ok "Startbefehl $launcher"
-    else
-        status fail "Startbefehl fehlt: $launcher"
-        errors=$((errors + 1))
+    check_item "WhisperX-Laufzeitumgebung" speech_check "$program_dir" || errors=$((errors + 1))
+    if [[ $program_dir == "$app_dir" ]]; then
+        if [[ -L $launcher && $(readlink -- "$launcher") == "$app_dir/start.sh" ]]; then
+            status ok "Startbefehl $launcher"
+        else
+            status fail "Startbefehl fehlt: $launcher"
+            errors=$((errors + 1))
+        fi
     fi
     if pactl info >/dev/null 2>&1; then
         status ok "Audiositzung erreichbar"
@@ -405,8 +436,16 @@ finish_installation() {
         echo "Startlink $launcher gehört zu einem anderen Programm." >&2
         return 1
     fi
-    ln -sfn "$app_dir/start.sh" "$launcher" || return
-    check_installation
+    check_installation "$staged_app" || return
+    mkdir -p "$(dirname "$launcher")" || return
+    if [[ ! -L $launcher ]]; then
+        ln -s "$app_dir/start.sh" "$launcher" || return
+    fi
+    if [[ -e $app_dir || -L $app_dir ]]; then
+        mv -T -- "$app_dir" "$stage_dir/previous" || return
+    fi
+    mv -T -- "$staged_app" "$app_dir" || return
+    status ok "Installierte Version: $app_version"
 }
 
 if ! app_version=$(read_app_version "$source_dir"); then
@@ -434,7 +473,7 @@ fi
 if [[ $mode == dry_run ]]; then
     local_step=0
     for title in "Systemprogramme prüfen" "Audio und Python prüfen" \
-        "Programmdateien kopieren" "Python-Umgebungen erstellen" \
+        "Programmdateien vorbereiten" "Python-Umgebungen erstellen" \
         "PySide6 installieren" "PyTorch CPU installieren" \
         "WhisperX installieren" "Start und Diagnose"; do
         local_step=$((local_step + 1))
@@ -454,14 +493,23 @@ if [[ ! -f $source_dir/meeting2txt.py || ! -f $source_dir/prepare_models.py ]]; 
 fi
 
 mkdir -p "$data_dir"
+exec 9>"$data_dir/install.lock"
+if ! flock -n 9; then
+    status fail "Eine Einrichtung läuft bereits."
+    exit 1
+fi
+stage_dir=
+trap cleanup_installation EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 printf '\n[%s] meeting2txt %s · Installation gestartet; Quelle: %s\n' \
     "$(date '+%Y-%m-%d %H:%M:%S')" "$app_version" "$source_dir" >> "$log_file"
 printf 'Ausführliche Meldungen: %s\n' "$log_file"
 run_stage "Systemprogramme prüfen" ensure_system
 run_stage "Audio und Python prüfen" verify_prerequisites
-run_stage "Programmdateien kopieren" copy_app
+run_stage "Programmdateien vorbereiten" prepare_app
 run_stage "Python-Umgebungen erstellen" create_environments
-run_busy_stage "PySide6 installieren" "$gui_python" -m pip install -r "$app_dir/requirements.txt"
+run_busy_stage "PySide6 installieren" "$gui_python" -m pip install -r "$staged_app/requirements.txt"
 run_busy_stage "PyTorch CPU installieren" "$speech_python" -m pip install \
     --index-url https://download.pytorch.org/whl/cpu \
     torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0

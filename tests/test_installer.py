@@ -54,7 +54,10 @@ if [ "$1" = -m ] && [ "$2" = pip ]; then
     fi
     exit 0
 fi
-if [ "${1##*/}" = prepare_models.py ]; then exit 0; fi
+if [ "${1##*/}" = prepare_models.py ]; then
+    [ "${M2T_FAKE_FAIL:-}" != diagnosis ]
+    exit
+fi
 if [ "$1" = meeting2txt.py ]; then exit 0; fi
 echo "Unerwarteter Python-Aufruf: $*" >&2
 exit 1
@@ -188,6 +191,72 @@ exit 0
         self.assertIn("Simulierter Paketfehler", result.stderr)
         self.assertNotIn("Fertig.", result.stdout)
         self.assertIn("Simulierter Paketfehler", (self.data / "meeting2txt/install.log").read_text())
+
+    def test_failed_update_keeps_previous_application(self):
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installed = self.data / "meeting2txt/app"
+        (installed / "speaker_names.py").write_text('VERSION = "4.0.1"\n')
+        (installed / "meeting2txt.py").write_text("# previous app\n")
+        for failure in ("whisperx", "diagnosis"):
+            with self.subTest(failure=failure):
+                self.env["M2T_FAKE_FAIL"] = failure
+                result = self.run_installer()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual((installed / "speaker_names.py").read_text(), 'VERSION = "4.0.1"\n')
+                self.assertEqual((installed / "meeting2txt.py").read_text(), "# previous app\n")
+                self.assertEqual(list(installed.parent.glob(".update-*")), [])
+        self.env.pop("M2T_FAKE_FAIL", None)
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f'VERSION = "{VERSION}"', (installed / "speaker_names.py").read_text())
+        self.assertEqual((installed / "meeting2txt.py").read_bytes(),
+                         INSTALLER.with_name("meeting2txt.py").read_bytes())
+
+    def test_legacy_update_restores_files_missing_from_the_archive(self):
+        from shutil import copyfile
+
+        source = self.root / "legacy-update"
+        source.mkdir()
+        for pattern in ("*.py", "*.svg", "*.sh", "requirements.txt", "ANLEITUNG.md"):
+            for file in INSTALLER.parent.glob(pattern):
+                copyfile(file, source / file.name)
+        self.env["M2T_LICENSE_FIXTURE"] = str(INSTALLER.parent)
+        curl = self.bin / "curl"
+        curl.write_text("""#!/bin/sh
+[ "$1" = -fLSs ] && [ "$5" = -o ] || exit 44
+case "$4" in
+    https://raw.githubusercontent.com/g3orgs/meeting2txt/*/LICENSE|\
+    https://raw.githubusercontent.com/g3orgs/meeting2txt/*/THIRD_PARTY_NOTICES.md)
+        cp "$M2T_LICENSE_FIXTURE/${4##*/}" "$6" ;;
+    *) exit 44 ;;
+esac
+""")
+        curl.chmod(0o755)
+        result = subprocess.run(["bash", str(source / "install.sh")], env=self.env,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+            self.assertEqual((self.data / "meeting2txt/app" / name).read_bytes(),
+                             INSTALLER.with_name(name).read_bytes())
+
+    def test_failed_activation_restores_previous_application(self):
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installed = self.data / "meeting2txt/app"
+        (installed / "speaker_names.py").write_text('VERSION = "4.0.1"\n')
+        mv = self.bin / "mv"
+        mv.write_text("""#!/bin/sh
+case "$3" in
+    */.update-*/app) exit 45 ;;
+esac
+exec /usr/bin/mv "$@"
+""")
+        mv.chmod(0o755)
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 45, result.stdout + result.stderr)
+        self.assertEqual((installed / "speaker_names.py").read_text(), 'VERSION = "4.0.1"\n')
+        self.assertEqual(list(installed.parent.glob(".update-*")), [])
 
     def test_missing_encoder_is_installed_before_continuing(self):
         repaired = self.root / "ffmpeg-repaired"

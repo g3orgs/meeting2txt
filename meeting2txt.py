@@ -166,6 +166,7 @@ class Window(QMainWindow):
         self.title = QLineEdit()
         self.title.setPlaceholderText("Optional, z. B. Statusmeeting")
         layout.addWidget(self.title)
+        layout.addWidget(label("Pegelvorschau für die gewählten Quellen.", "section"))
         source_row = QHBoxLayout()
         source_row.setSpacing(18)
         self.mic, self.output = Source("Mikrofon"), Source("Gesprächston")
@@ -517,7 +518,6 @@ class Window(QMainWindow):
         self.stop_playback()
         mic, monitor = self.mic.combo.currentData(), self.output.combo.currentData()
         if mic and monitor:
-            self.status.setText("Pegelvorschau für die gewählten Quellen.")
             self.audio.start_preview(mic, monitor)
         else:
             self.audio.close_capture()
