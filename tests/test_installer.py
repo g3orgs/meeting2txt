@@ -15,6 +15,11 @@ INSTALLER = Path(__file__).resolve().parents[1] / "install.sh"
 
 
 class InstallerTest(unittest.TestCase):
+    def test_readme_version_matches_app(self):
+        readme = INSTALLER.with_name("README.md").read_text(encoding="utf-8")
+        versions = [line for line in readme.splitlines() if line.startswith("**Aktuelle Version:")]
+        self.assertEqual(versions, [f"**Aktuelle Version: {VERSION}**"])
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="meeting2txt-install-")
         self.addCleanup(temp.cleanup)
