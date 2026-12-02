@@ -5,19 +5,21 @@ import sys
 from pathlib import Path
 from PySide6.QtCore import QProcess, Qt, QTimer
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
+    QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QMessageBox, QStackedWidget, QTableWidget, QTableWidgetItem,
-    QPlainTextEdit, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
+    QPlainTextEdit, QRadioButton, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 from cyber_button import CyberButton as QPushButton
 
 from speaker_names import VERSION, save_names, saved_names
+from api_credentials import save_openai_key, saved_openai_key
 from audio_formats import FORMATS, selected_format, selected_quality
 from app_theme import apply_theme, theme_name
 from speaker_setup_dialog import SpeakerSetupDialog
 from base_model_setup_dialog import BaseModelSetupDialog, RedactionModelSetupDialog
 from model_cache import configured_cache, default_cache, delete_model
 from app_update import REPO_URL
+from remote_transcription import DEFAULT_SERVER_MODEL, endpoint
 MODEL_LABELS = {"base": "Sprachmodell", "alignment": "Zeitstempelmodell (Deutsch)",
                 "speaker": "Sprechermodell", "redaction": "Bereinigungsmodell (Qwen)"}
 
@@ -42,7 +44,7 @@ class SettingsDialog(QDialog):
         root.addLayout(content, 1)
 
         self.sections = QListWidget()
-        self.sections.addItems(["Aufnahme", "Sprecher", "Modelle", "Darstellung", "Version", "Hilfe"])
+        self.sections.addItems(["Aufnahme", "Sprecher", "Modelle", "Transkription", "Darstellung", "Version", "Hilfe"])
         self.sections.setFixedWidth(150)
         content.addWidget(self.sections)
         self.pages = QStackedWidget()
@@ -50,6 +52,7 @@ class SettingsDialog(QDialog):
         self.pages.addWidget(self.audio_page())
         self.pages.addWidget(self.speaker_page())
         self.pages.addWidget(self.models_page())
+        self.pages.addWidget(self.transcription_page())
         self.pages.addWidget(self.appearance_page())
         self.pages.addWidget(self.version_page())
         self.pages.addWidget(self.help_page())
@@ -309,6 +312,58 @@ class SettingsDialog(QDialog):
             self.settings.sync()
             self.scan_cache()
 
+    def transcription_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self.transcription_backends = QButtonGroup(page)
+        radios = {}
+        selected = self.settings.value("transcript/backend", "local", type=str)
+
+        def add_backend(key, title, description):
+            radio = QRadioButton(title)
+            self.transcription_backends.addButton(radio)
+            radio.setProperty("backend", key)
+            radios[key] = radio
+            layout.addWidget(radio)
+            hint = QLabel(description)
+            hint.setWordWrap(True)
+            layout.addWidget(hint)
+
+        add_backend("local", "Lokal · WhisperX",
+                    "Audio und Spracherkennung bleiben auf diesem Rechner.")
+        add_backend("openai", "OpenAI API · Whisper",
+                    "Audio wird nach Bestätigung an OpenAI gesendet. Die API rechnet separat ab.")
+        self.openai_key = QLineEdit()
+        self.openai_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.openai_key.setPlaceholderText("Optional über OPENAI_API_KEY")
+        key_label = QLabel("OpenAI API-Schlüssel")
+        key_label.setBuddy(self.openai_key)
+        layout.addWidget(key_label)
+        layout.addWidget(self.openai_key)
+        try:
+            self.openai_key.setText(saved_openai_key(self.settings))
+        except (OSError, UnicodeError):
+            self.openai_key.setEnabled(False)
+            layout.addWidget(QLabel("Der gespeicherte API-Schlüssel konnte nicht gelesen werden."))
+        key_hint = QLabel("Zum Entfernen das Feld leeren und speichern.")
+        layout.addWidget(key_hint)
+        add_backend("server", "Eigener Server · OpenAI-kompatibel",
+                    "Der Server muss Segment-Zeitstempel liefern. Bei Bedarf "
+                    "MEETING2TXT_SERVER_API_KEY setzen und HTTPS verwenden.")
+        radios.get(selected, radios["local"]).setChecked(True)
+
+        self.server_url = QLineEdit(self.settings.value("transcript/server_url", "", type=str))
+        self.server_url.setPlaceholderText("http://spark:8000/v1")
+        self.server_model = QLineEdit(self.settings.value("transcript/server_model", DEFAULT_SERVER_MODEL, type=str))
+        url_label = QLabel("API-Basisadresse")
+        url_label.setBuddy(self.server_url)
+        model_label = QLabel("Modell-ID")
+        model_label.setBuddy(self.server_model)
+        for widget in (url_label, self.server_url, model_label, self.server_model):
+            layout.addWidget(widget)
+        layout.addStretch()
+        return page
+
     def audio_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -474,6 +529,24 @@ class SettingsDialog(QDialog):
         self.down_button.setEnabled(0 <= row < self.table.rowCount() - 1)
 
     def save(self):
+        backend = self.transcription_backends.checkedButton().property("backend")
+        if backend == "server":
+            try:
+                endpoint(self.server_url.text().strip())
+                if not self.server_model.text().strip():
+                    raise ValueError("Bitte die Modell-ID des Servers angeben.")
+            except ValueError as error:
+                QMessageBox.warning(self, "Transkription", str(error))
+                return
+        if self.openai_key.isEnabled() and self.openai_key.isModified():
+            try:
+                save_openai_key(self.settings, self.openai_key.text().strip())
+            except OSError:
+                QMessageBox.warning(self, "Transkription", "Der API-Schlüssel konnte nicht gespeichert werden.")
+                return
+        self.settings.setValue("transcript/backend", backend)
+        self.settings.setValue("transcript/server_url", self.server_url.text().strip())
+        self.settings.setValue("transcript/server_model", self.server_model.text().strip())
         names = [self.table.item(row, 0).text().strip()
                  for row in range(self.table.rowCount())]
         save_names(self.settings, names)

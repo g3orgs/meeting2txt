@@ -1,4 +1,4 @@
-"""Background entry point, executed by the user's WhisperX Python interpreter."""
+"""Background entry point for local and API transcription."""
 import argparse
 import json
 import os
@@ -41,8 +41,9 @@ def notify(event, text):
     print(EVENT_PREFIX + json.dumps({"event": event, "text": text}, ensure_ascii=False), flush=True)
 
 
-def run(source, speakers):
-    import speech
+def run(source, speakers, *, remote=None):
+    if not remote or speakers:
+        import speech
 
     def progress(message):
         notify("progress", message)
@@ -62,7 +63,11 @@ def run(source, speakers):
     if base is None:
         if not os.access(files.prefix.parent, os.W_OK):
             raise PermissionError(f"Im Ordner der Aufnahme fehlt die Schreibberechtigung: {files.prefix.parent}")
-        segments = speech.transcribe(paths, progress, preview=preview, percent=percent)
+        if remote:
+            from remote_transcription import transcribe
+            segments = transcribe(paths, progress, preview=preview, **remote)
+        else:
+            segments = speech.transcribe(paths, progress, preview=preview, percent=percent)
         if isinstance(source, Recording) and len(paths) == 1:
             for segment in segments:
                 segment["speaker"] = "Ich" if source.tracks[0] == "Mikro" else "Gespräch"
@@ -90,11 +95,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--speakers", action="store_true")
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--api-url")
+    parser.add_argument("--api-model")
     parser.add_argument("request")
     args = parser.parse_args()
     try:
         limit_transcription(args.threads)
-        run(source_from_request(args.request), args.speakers)
+        remote = None
+        if args.api_url:
+            remote = {"base_url": args.api_url, "model": args.api_model,
+                      "key": os.environ.pop("MEETING2TXT_WORKER_API_KEY", "")}
+        run(source_from_request(args.request), args.speakers, remote=remote)
     except ModuleNotFoundError as error:
         notify("error", f"Der gewählten WhisperX-Umgebung fehlt das Python-Modul {error.name}.")
         return 1

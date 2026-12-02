@@ -46,7 +46,7 @@ else
     green=; amber=; reset=
 fi
 
-targets=("$data_dir" "$config_dir/recorder.conf")
+targets=("$data_dir" "$config_dir/recorder.conf" "$config_dir/openai-api-key")
 labels=("Programm, Umgebungen und Installationsprotokoll" "Globale Einstellungen")
 if (( ! keep_models )); then
     targets+=("$hf_hub/models--Systran--faster-whisper-small"

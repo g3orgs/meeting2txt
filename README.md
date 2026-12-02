@@ -2,7 +2,7 @@
 
 **Meetings aufnehmen und als Text lesen. Lokal auf deinem Linux-Rechner.**
 
-**Aktuelle Version: 4.0.2**
+**Aktuelle Version: 4.0.6**
 
 Du willst nach einem Teams-Call schnell nachsehen, was besprochen wurde? Mit **meeting2txt** nimmst du dein Mikrofon und den Gesprächston auf. Aus der Aufnahme macht die App ein deutsches Transkript mit Zeitstempeln. Du kannst auch eine vorhandene Audiodatei öffnen und direkt transkribieren.
 
@@ -13,6 +13,7 @@ Du willst nach einem Teams-Call schnell nachsehen, was besprochen wurde? Mit **m
 | 🎧 | **Mikrofon und Gespräch getrennt aufnehmen.** Im Transkript erscheinen die Spuren als **Ich** und **Gespräch**. Du kannst auch nur eine der beiden Spuren aufnehmen. |
 | 🎚️ | **Den Ton vor dem Meeting prüfen.** Beide Pegel sind live sichtbar. Mit einer 5‑Sekunden‑Tonprobe hörst du, was auf jeder Spur ankommt. |
 | 🔒 | **Aufnahmen offline transkribieren.** Nach dem einmaligen Modelldownload läuft die deutsche Spracherkennung lokal auf der CPU. Für die normale Transkription brauchst du kein Konto. |
+| 🌐 | **Optional per API transkribieren.** Unter **Einstellungen → Transkription** zwischen WhisperX, OpenAI und einem kompatiblen eigenen Server wählen. |
 | 👥 | **Stimmen im Gespräch unterscheiden.** Ein optionales Modell erkennt Sprecherwechsel. Erkannte Stimmen kannst du anschließend von **Sprecher 1** oder **Sprecher 2** in die tatsächlichen Namen umbenennen. |
 | 🗂️ | **Aufnahmen wiederfinden.** Die App sortiert Meetings nach Datum und Titel. Audio und Transkript liegen im selben Aufnahmeordner. |
 | 📤 | **Ergebnisse weiterverwenden.** Exportiere das Transkript als Text, als Untertitel in SRT oder WebVTT oder als Textmarken für Audacity. |

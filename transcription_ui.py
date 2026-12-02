@@ -18,9 +18,11 @@ from PySide6.QtWidgets import (
 )
 from cyber_button import CyberButton as QPushButton
 
+from api_credentials import saved_openai_key
 from cpu_limits import max_transcription_threads
 from playback_dialog import PlaybackControls
 from recording import Recording
+from remote_transcription import DEFAULT_SERVER_MODEL, OPENAI_MODEL, OPENAI_URL, endpoint
 from redaction_dialog import RedactionDialog
 from settings_dialog import SettingsDialog
 from model_cache import set_cache_environment
@@ -114,6 +116,9 @@ class TranscriptDialog(QDialog):
         self.speaker_setup_button = QPushButton("Modell einrichten …")
         self.speaker_setup_button.clicked.connect(self.setup_speaker_model)
         options.addWidget(self.speaker_setup_button)
+        self.backend_button = QPushButton("Transkription einstellen …")
+        self.backend_button.clicked.connect(self.setup_transcription)
+        options.addWidget(self.backend_button)
         layout.addLayout(options)
         self.model_status = QLabel("Modelle werden geprüft …")
         self.model_status.setWordWrap(True)
@@ -205,6 +210,11 @@ class TranscriptDialog(QDialog):
         python = python_for_whisperx(self.settings)
         if self.model_check:
             self.stop_model_check()
+        if self.backend() != "local":
+            self.model_status.setText("Spracherkennung über OpenAI API" if self.backend() == "openai"
+                                      else "Spracherkennung über eigenen Server")
+            self.model_status.setToolTip("")
+            return
         if not python or not python.is_file():
             self.model_status.setText(
                 '<span style="color:#d8483a">●</span> Basismodell: Umgebung fehlt'
@@ -279,15 +289,16 @@ class TranscriptDialog(QDialog):
     def controls(self, *_):
         busy = self.process is not None
         has_base = False in self.results
-        wanted = self.speakers.isChecked()
+        local = self.backend() == "local"
+        wanted = local and self.speakers.isChecked()
         self.run_button.setText("Sprecher zuordnen" if has_base and wanted else "Transkribieren")
         self.run_button.setEnabled(not busy and not self.file_tasks and wanted not in self.results)
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy and not self.cancelled)
-        self.speakers.setEnabled(not busy and not self.file_tasks)
-        self.cpu_threads.setEnabled(not busy)
-        interpreter = python_for_whisperx(self.settings)
-        self.speaker_setup_button.setEnabled(not busy and not self.file_tasks)
+        self.speakers.setEnabled(local and not busy and not self.file_tasks)
+        self.cpu_threads.setEnabled(local and not busy)
+        self.speaker_setup_button.setEnabled(local and not busy and not self.file_tasks)
+        self.backend_button.setEnabled(not busy and not self.file_tasks)
         self.open_button.setEnabled(bool(self.results) and not self.file_tasks)
         self.export_button.setEnabled(bool(self.results) and not self.file_tasks)
         self.redact_button.setEnabled(not busy and not self.file_tasks
@@ -463,10 +474,55 @@ class TranscriptDialog(QDialog):
         if dialog.model_setup_done or dialog.models_changed:
             self.check_models()
 
+    def backend(self):
+        return self.settings.value("transcript/backend", "local", type=str)
+
+    def setup_transcription(self):
+        dialog = SettingsDialog(self.settings, self, section="Transkription", update_window=self.parent())
+        if dialog.exec():
+            self.update_speaker_choices()
+            self.check_models()
+            self.controls()
+
     def run(self):
         if self.process or self.file_tasks:
             return
-        python = python_for_whisperx(self.settings)
+        backend = self.backend()
+        remote = backend in ("openai", "server")
+        api_args = []
+        key = ""
+        if remote:
+            url, model = OPENAI_URL, OPENAI_MODEL
+            if backend == "openai":
+                try:
+                    key = saved_openai_key(self.settings) or os.environ.get("OPENAI_API_KEY", "").strip()
+                except (OSError, UnicodeError):
+                    self.job_status.setText("Der gespeicherte OpenAI API-Schlüssel konnte nicht gelesen werden.")
+                    return
+                if not key:
+                    self.job_status.setText("Bitte den OpenAI API-Schlüssel unter Einstellungen → Transkription hinterlegen.")
+                    return
+            else:
+                url = self.settings.value("transcript/server_url", "", type=str)
+                model = self.settings.value("transcript/server_model", DEFAULT_SERVER_MODEL, type=str)
+                key = os.environ.get("MEETING2TXT_SERVER_API_KEY", "").strip()
+            try:
+                endpoint(url)
+                if key and not url.startswith("https://"):
+                    raise ValueError("Für einen API-Schlüssel ist eine HTTPS-Serveradresse erforderlich.")
+            except ValueError as error:
+                self.job_status.setText(str(error))
+                return
+            confirmation = QMessageBox(self)
+            confirmation.setWindowTitle("Audio übertragen")
+            confirmation.setTextFormat(Qt.TextFormat.PlainText)
+            confirmation.setText(f"Die ausgewählten Audiospuren werden zur Transkription gesendet.\n\nZiel: {url}")
+            confirmation.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            confirmation.setDefaultButton(QMessageBox.StandardButton.No)
+            if confirmation.exec() != QMessageBox.StandardButton.Yes:
+                return
+            api_args = ["--api-url", url, "--api-model", model]
+        python = Path(sys.executable) if remote else python_for_whisperx(self.settings)
         if not python or not python.is_file() or not os.access(python, os.X_OK):
             if os.environ.get("MEETING2TXT_WHISPERX_PYTHON"):
                 self.job_status.setText("MEETING2TXT_WHISPERX_PYTHON verweist auf keinen ausführbaren Python-Interpreter.")
@@ -476,10 +532,13 @@ class TranscriptDialog(QDialog):
         process = QProcess(self)
         self.process = process
         self.cancelled = False
-        self.requested_speakers = self.speakers.isChecked()
+        self.requested_speakers = not remote and self.speakers.isChecked()
         self.diagnostic = self.worker_error = ""
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING", "utf-8")
+        env.remove("OPENAI_API_KEY")
+        env.remove("MEETING2TXT_SERVER_API_KEY")
+        env.insert("MEETING2TXT_WORKER_API_KEY", key)
         set_cache_environment(self.settings, env)
         process.setProcessEnvironment(env)
         process.readyReadStandardOutput.connect(self.read_events)
@@ -492,8 +551,9 @@ class TranscriptDialog(QDialog):
                 "--threads", str(threads)]
         if self.requested_speakers:
             args.append("--speakers")
+        args.extend(api_args)
         args.append(request_for(self.source))
-        self.job_status.setText("Lokaler Auftrag startet …")
+        self.job_status.setText("API-Auftrag startet …" if remote else "Lokaler Auftrag startet …")
         self.progress_bar.setRange(0, 0)
         self.progress_bar.setFormat("Vorbereitung …")
         self.progress_bar.show()
@@ -539,7 +599,7 @@ class TranscriptDialog(QDialog):
 
     def process_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
-            self.worker_error = "WhisperX-Python konnte nicht gestartet werden. Bitte die Umgebung prüfen."
+            self.worker_error = "Der Transkriptionsprozess konnte nicht gestartet werden. Bitte die Python-Umgebung prüfen."
             self.finished_job(-1)
 
     def finished_job(self, code, *_):

@@ -78,6 +78,11 @@ def apply_theme(settings, app=None):
         QCheckBox::indicator:checked { background: %(accent)s; border-color: %(checkbox_border)s;
             image: url(%(check_icon)s); }
         QCheckBox::indicator:disabled { border-color: %(disabled_text)s; }
+        QRadioButton { spacing: 8px; }
+        QRadioButton::indicator { width: 14px; height: 14px; border: 2px solid %(muted)s;
+            border-radius: 9px; background: %(surface)s; }
+        QRadioButton::indicator:checked { border: 5px solid %(accent)s; width: 8px; height: 8px; }
+        QRadioButton::indicator:hover, QRadioButton::indicator:focus { border-color: %(text)s; }
         QPushButton { background: %(surface)s; color: %(text)s; border: 1px solid %(border)s;
             border-radius: %(radius)s; padding: 8px 12px; min-height: 19px; }
         QPushButton:hover { background: %(hover)s; }

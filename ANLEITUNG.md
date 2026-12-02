@@ -38,6 +38,18 @@ Beim ersten Start prüft die App die Basismodelle. Fehlen sie, bietet ein Dialog
 
 **Sprecher unterscheiden** benötigt zusätzlich `pyannote/speaker-diarization-community-1`. Unter **Einstellungen → Modelle** werden die gefundenen Modellnamen und der Hugging-Face-Cache angezeigt. Der volle Snapshot-Pfad steht im Tooltip. Ein anderer Cache-Ordner kann gewählt und gescannt werden; nach dem Speichern nutzt ihn auch die Transkription. Der kleine Button **Modell einrichten …** im Transkriptfenster öffnet direkt diesen Bereich. Für das Sprechermodell müssen Benutzer mit einem eigenen Hugging-Face-Konto die [Modellbedingungen](https://huggingface.co/pyannote/speaker-diarization-community-1) annehmen, einen [Lesetoken erstellen](https://huggingface.co/settings/tokens) und ihn im Dialog eingeben. Die App lädt das Modell in den gewählten Cache und prüft es. Der Token wird nur für diesen Download verwendet und nicht in Einstellungen oder Befehlszeilen gespeichert. Die Labels **Ich** und **Gespräch** der getrennten Aufnahmespuren sind bereits ohne dieses Modell verfügbar.
 
+## Transkription per API
+
+Unter **Einstellungen → Transkription** aktivierst du per Radiobutton genau eine Quelle. Die Felder für den eigenen Server bleiben sichtbar und bearbeitbar. Speichern übernimmt die Auswahl für neue Aufträge.
+
+- **Lokal · WhisperX** ist die Voreinstellung. Die Aufnahme bleibt auf dem Rechner.
+- **OpenAI API · Whisper** verwendet `whisper-1` mit Zeitstempeln. Hinterlege den API-Schlüssel unter **Einstellungen → Transkription**. Wenn das Feld leer ist, verwendet die App bei Bedarf `OPENAI_API_KEY` aus ihrer Startumgebung. Die Nutzung wird über das OpenAI-API-Konto abgerechnet.
+- **Eigener Server · OpenAI-kompatibel** unterstützt etwa vLLM auf einer DGX Spark. Gib die Basisadresse inklusive `/v1` ein, zum Beispiel `http://spark:8000/v1`, und trage die auf dem Server bereitgestellte Modell-ID ein. Der Server muss `POST /v1/audio/transcriptions` und `verbose_json` mit Segment-Zeitstempeln unterstützen. Wenn der Server ein Bearer-Token verlangt, verwende HTTPS und setze `MEETING2TXT_SERVER_API_KEY` in der App-Umgebung.
+
+Um OpenAI in meeting2txt zu deaktivieren, wähle eine andere Quelle und speichere. Zum Löschen des lokal gespeicherten Schlüssels leere das Feld und speichere. Die App speichert ihn in einer separaten, unverschlüsselten Datei mit Zugriff für den eigenen Benutzer. Einen über die Umgebung gesetzten Schlüssel entfernst du bei Bedarf aus der Startumgebung.
+
+Vor dem Senden zeigt die App die Zieladresse zur Bestätigung an. Lange Aufnahmen werden in Abschnitten verarbeitet. Mikrofon- und Gesprächsspur bleiben getrennt. Für die zusätzliche Sprecherzuordnung kannst du danach zu WhisperX wechseln und das gespeicherte Basistranskript ergänzen.
+
 ## Aufnehmen
 
 1. Projektordner wählen und bei Bedarf einen Meetingtitel eingeben. Dabei legt die App `.meeting2txt-project.json` im Projektordner an. Diese Datei kennzeichnet ein Projekt; bisherige Projektordner erhalten sie beim nächsten Öffnen.

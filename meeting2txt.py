@@ -52,18 +52,17 @@ class Source(QWidget):
         self.combo.setMinimumHeight(34)
         self.combo.setAccessibleName(title)
         layout.addWidget(self.combo)
-        row = QHBoxLayout()
+        self.meter = QHBoxLayout()
         self.bar = QProgressBar()
         self.bar.setRange(0, 60)
         self.bar.setFixedHeight(9)
         self.bar.setTextVisible(False)
         self.bar.setAccessibleName("Spitzenpegel " + title)
-        row.addWidget(self.bar)
+        self.meter.addWidget(self.bar)
         self.db = label("", "subtle")
         self.db.setFixedWidth(84)
         self.db.setAlignment(Qt.AlignmentFlag.AlignRight)
-        row.addWidget(self.db)
-        layout.addLayout(row)
+        self.meter.addWidget(self.db)
         layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.peak = -60
         self.bar_color = None
@@ -166,7 +165,6 @@ class Window(QMainWindow):
         self.title = QLineEdit()
         self.title.setPlaceholderText("Optional, z. B. Statusmeeting")
         layout.addWidget(self.title)
-        layout.addWidget(label("Pegelvorschau für die gewählten Quellen.", "section"))
         source_row = QHBoxLayout()
         source_row.setSpacing(18)
         self.mic, self.output = Source("Mikrofon"), Source("Gesprächston")
@@ -175,6 +173,12 @@ class Window(QMainWindow):
             source_row.addWidget(source, 1)
             source.combo.currentIndexChanged.connect(self.preview)
         layout.addLayout(source_row)
+        layout.addWidget(label("Pegelvorschau für die gewählten Quellen.", "section"))
+        meter_row = QHBoxLayout()
+        meter_row.setSpacing(18)
+        for source in (self.mic, self.output):
+            meter_row.addLayout(source.meter, 1)
+        layout.addLayout(meter_row)
         mute_row = QHBoxLayout()
         self.mute_mic = QCheckBox("Mikrofon nicht aufnehmen")
         self.mute_output = QCheckBox("Gesprächston nicht aufnehmen")
@@ -309,6 +313,8 @@ class Window(QMainWindow):
                 self.pending_update = None
 
     def check_first_start_models(self):
+        if self.settings.value("transcript/backend", "local", type=str) != "local":
+            return
         if self.settings.value("models/base_prompt_shown", False, type=bool):
             return
         python = python_for_whisperx(self.settings)
@@ -331,7 +337,7 @@ class Window(QMainWindow):
         except (ValueError, KeyError, TypeError):
             ready = True
         process.deleteLater()
-        if ready or self.closing:
+        if ready or self.closing or self.settings.value("transcript/backend", "local", type=str) != "local":
             return
         self.settings.setValue("models/base_prompt_shown", True)
         self.settings.sync()
@@ -481,7 +487,8 @@ class Window(QMainWindow):
                 source.display(source.peak)
             if self.transcript_dialog:
                 self.transcript_dialog.update_speaker_choices()
-        if self.transcript_dialog and (dialog.model_setup_done or dialog.models_changed):
+                self.transcript_dialog.controls()
+        if self.transcript_dialog and (dialog.result() or dialog.model_setup_done or dialog.models_changed):
             self.transcript_dialog.check_models()
 
     def load_sources(self):
