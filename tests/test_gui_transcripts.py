@@ -54,8 +54,8 @@ def exercise():
     # Run only in the isolated copy so production jobs keep their real speech module.
     sys.path.insert(0, str(Path.cwd()))
     from meeting2txt import QApplication, QFileDialog, QInputDialog, Window
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QLabel, QPushButton
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
     from PySide6.QtGui import QDesktopServices
     from recording import Recording
     from redaction_dialog import RedactionDialog
@@ -121,7 +121,7 @@ def exercise():
     settings.theme.setCurrentIndex(settings.theme.findData("dark"))
     settings.save()
     assert window.settings.value("appearance/theme") == "dark"
-    assert "#171e24" in app.styleSheet()
+    assert "#151e2b" in app.styleSheet()
     settings = SettingsDialog(window.settings, window)
     assert settings.theme.currentData() == "dark"
     settings.theme.setCurrentIndex(settings.theme.findData("light"))
@@ -428,6 +428,40 @@ def exercise():
         assert len(trace("diar")) == before_diar + (tracks == ("Gespräch",))
         job.close()
         app.processEvents()
+
+    window.reload_history(new_entry)
+    assert window.selected() == new_entry
+    extra_export = new_entry.folder / "Individueller Export.txt"
+    extra_export.write_text("Test")
+    def answer_delete(confirm):
+        popup = QApplication.activeModalWidget()
+        assert isinstance(popup, QMessageBox)
+        assert new_entry.stem in popup.text()
+        if confirm:
+            next(button for button in popup.buttons()
+                 if popup.buttonRole(button) == QMessageBox.ButtonRole.DestructiveRole).click()
+        else:
+            popup.button(QMessageBox.StandardButton.Cancel).click()
+
+    QTimer.singleShot(0, lambda: answer_delete(False))
+    window.delete_button.click()
+    assert extra_export.exists() and new_entry.paths[0].exists()
+    QTimer.singleShot(0, lambda: answer_delete(True))
+    window.delete_button.click()
+    assert not new_entry.folder.exists()
+    assert window.selected() != new_entry
+    assert solo.folder.exists()
+
+    legacy = Recording(solo.folder.parent, "00-00-01", "Altaufnahme")
+    sibling = Recording(legacy.folder, "00-00-02", "Andere Aufnahme")
+    for path in (*legacy.paths, *sibling.paths):
+        path.write_bytes(b"audio")
+    legacy_text = TranscriptFiles.for_recording(legacy).base_txt
+    legacy_text.write_text("Test")
+    legacy.delete(project)
+    assert not any(path.exists() for path in (*legacy.paths, legacy_text))
+    assert all(path.exists() for path in sibling.paths)
+    assert solo.folder.exists()
 
     window.close()
     app.processEvents()

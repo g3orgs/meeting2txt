@@ -9,10 +9,10 @@ COLORS = {
                   border="#bac8cd", hover="#e8f2f1", accent="#126c68", accent_hover="#0d5956",
                   accent_text="#ffffff", disabled="#e4e9eb", disabled_text="#65757d",
                   selected="#d8eeeb", selected_text="#123f3d", track="#e2e9eb"),
-    "dark": dict(bg="#171e24", surface="#222c33", text="#edf4f3", muted="#b0c0c4",
-                 border="#50636b", hover="#30424a", accent="#40aaa0", accent_hover="#57beb3",
-                 accent_text="#082a29", disabled="#2a363c", disabled_text="#a0adb0",
-                 selected="#285d5a", selected_text="#ffffff", track="#35434a"),
+    "dark": dict(bg="#151e2b", surface="#1d2b3c", text="#edf4fb", muted="#a6b8ca",
+                 border="#465a70", hover="#293e52", accent="#73dfcb", accent_hover="#9feedd",
+                 accent_text="#0e3030", disabled="#243347", disabled_text="#a0afbf",
+                 selected="#285453", selected_text="#ffffff", track="#2a3c50"),
     "cyberpunk": dict(bg="#000000", surface="#020617", text="#d1fae5", muted="#89c7d1",
                       border="#0e7490", hover="#092b38", accent="#22d3ee", accent_hover="#67e8f9",
                       accent_text="#001018", disabled="#13242d", disabled_text="#9bb3bb",
@@ -58,6 +58,14 @@ def apply_theme(settings, app=None):
     radius = "2px" if name == "cyberpunk" else "6px"
     app.setStyleSheet("""
         QWidget { background: %(bg)s; color: %(text)s; font-size: 14px; }
+        #recorderWindow, QDialog { border: 1px solid %(border)s;
+            border-top: 2px solid %(accent)s; }
+        QTabWidget::pane { border: 1px solid %(border)s; border-radius: %(radius)s; }
+        QTabBar::tab { background: %(surface)s; color: %(muted)s;
+            padding: 8px 12px; border-bottom: 2px solid %(border)s; }
+        QTabBar::tab:selected { background: %(hover)s; color: %(text)s;
+            border-bottom-color: %(accent)s; }
+        QTabBar::tab:hover { color: %(text)s; }
         QLabel#heading { font-size: 25px; font-weight: 700; }
         QLabel#section { font-size: 16px; font-weight: 700; }
         QLabel#subtle { color: %(muted)s; }

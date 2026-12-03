@@ -427,6 +427,23 @@ check_installation() {
     ((errors == 0))
 }
 
+register_desktop_entry() {
+    local applications desktop temporary exec_path icon_path
+    applications="$(dirname "$data_dir")/applications"
+    desktop="$applications/io.github.g3orgs.meeting2txt.desktop"
+    mkdir -p -- "$applications" || return
+    temporary=$(mktemp "$applications/.meeting2txt-XXXXXXXX") || return
+    # Quote Exec as one argument and escape it again for the desktop-entry string format.
+    exec_path=$(printf '%s' "$launcher" | sed -e 's/[\\"$`]/\\&/g' -e 's/%/%%/g' -e 's/\\/\\\\/g')
+    icon_path=$(printf '%s' "$app_dir/meeting2txt.svg" | sed 's/\\/\\\\/g')
+    if ! printf '[Desktop Entry]\nType=Application\nName=meeting2txt\nExec="%s"\nIcon=%s\nTerminal=false\nCategories=AudioVideo;Audio;\nStartupWMClass=meeting2txt\n' \
+            "$exec_path" "$icon_path" > "$temporary" ||
+        ! chmod 644 "$temporary" || ! mv -fT -- "$temporary" "$desktop"; then
+        rm -f -- "$temporary"
+        return 1
+    fi
+}
+
 finish_installation() {
     if [[ -e $launcher && ! -L $launcher ]]; then
         echo "Startdatei $launcher existiert bereits; sie wird nicht überschrieben." >&2
@@ -445,6 +462,9 @@ finish_installation() {
         mv -T -- "$app_dir" "$stage_dir/previous" || return
     fi
     mv -T -- "$staged_app" "$app_dir" || return
+    if ! register_desktop_entry; then
+        status note "Desktop-Menüeintrag konnte nicht angelegt werden."
+    fi
     status ok "Installierte Version: $app_version"
 }
 

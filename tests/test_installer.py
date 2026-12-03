@@ -212,6 +212,9 @@ exit 0
         self.assertIn(f'VERSION = "{VERSION}"', (installed / "speaker_names.py").read_text())
         self.assertEqual((installed / "meeting2txt.py").read_bytes(),
                          INSTALLER.with_name("meeting2txt.py").read_bytes())
+        desktop_entry = self.data / "applications/io.github.g3orgs.meeting2txt.desktop"
+        self.assertIn(f"Icon={installed / 'meeting2txt.svg'}", desktop_entry.read_text())
+        self.assertTrue((installed / "meeting2txt.svg").is_file())
 
     def test_legacy_update_restores_files_missing_from_the_archive(self):
         from shutil import copyfile

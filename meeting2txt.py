@@ -119,6 +119,7 @@ class Window(QMainWindow):
         self.player.finished.connect(self.playback_finished)
         self.player.errorOccurred.connect(lambda _: self.status.setText("Abspielen fehlgeschlagen."))
         body = QWidget()
+        body.setObjectName("recorderWindow")
         self.setCentralWidget(body)
         layout = QVBoxLayout(body)
         layout.setContentsMargins(24, 18, 24, 18)
@@ -228,7 +229,8 @@ class Window(QMainWindow):
         history_row = QHBoxLayout()
         self.transcribe_button = button("Anhören / Transkribieren …", self.open_selected_transcript)
         self.rename = button("Titel ändern …", self.rename_recording)
-        for widget in (self.transcribe_button, self.rename):
+        self.delete_button = button("Aufnahme löschen", self.delete_recording)
+        for widget in (self.transcribe_button, self.rename, self.delete_button):
             history_row.addWidget(widget)
         history_row.addStretch()
         layout.addLayout(history_row)
@@ -564,7 +566,10 @@ class Window(QMainWindow):
             widget.setEnabled(not busy and bool(self.probe_paths))
         dialog = self.transcript_dialog
         working = dialog is not None and dialog.process is not None
-        self.rename.setEnabled(not busy and bool(self.selected()) and not (working and dialog.source == self.selected()))
+        selected = self.selected()
+        editable = not busy and selected is not None and not (working and dialog.source == selected)
+        self.rename.setEnabled(editable)
+        self.delete_button.setEnabled(editable)
         self.transcribe_button.setText("Laufenden Auftrag anzeigen" if working else "Anhören / Transkribieren …")
         self.transcribe_button.setEnabled(working or bool(self.selected()))
         self.import_button.setEnabled(not working)
@@ -667,6 +672,44 @@ class Window(QMainWindow):
                 except OSError as error:
                     self.status.setText(f"Umbenennen fehlgeschlagen. {error}")
 
+    def delete_recording(self):
+        entry = self.selected()
+        if entry is None or self.session is not None:
+            return
+        project = Path(self.folder.text())
+        dialog = self.transcript_dialog
+        if dialog and dialog.source == entry and (dialog.process or dialog.file_tasks):
+            self.status.setText("Bitte warten, bis der Auftrag für diese Aufnahme beendet ist.")
+            return
+
+        confirmation = QMessageBox(self)
+        confirmation.setWindowTitle("Aufnahme endgültig löschen?")
+        confirmation.setTextFormat(Qt.TextFormat.PlainText)
+        confirmation.setText(f"„{entry.stem}“ endgültig löschen?")
+        details = ("Der gesamte Aufnahmeordner mit Audiospuren, Transkripten und Exporten wird gelöscht."
+                   if entry.folder.name == entry.stem else
+                   "Die Audiospuren und zugehörigen Transkriptdateien werden gelöscht.")
+        confirmation.setInformativeText(details)
+        delete = confirmation.addButton("Endgültig löschen", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = confirmation.addButton(QMessageBox.StandardButton.Cancel)
+        confirmation.setDefaultButton(cancel)
+        confirmation.setEscapeButton(cancel)
+        confirmation.exec()
+        if confirmation.clickedButton() != delete:
+            return
+
+        if self.transcript_dialog is dialog and dialog and dialog.source == entry and not dialog.close():
+            return
+        self.stop_playback()
+        try:
+            entry.delete(project)
+        except (OSError, ValueError) as error:
+            self.reload_history()
+            self.status.setText(f"Löschen fehlgeschlagen. {error}")
+            return
+        self.reload_history()
+        self.status.setText(f"Aufnahme gelöscht · {entry.stem}")
+
     def closeEvent(self, event):
         if self.startup_check:
             process = self.startup_check
@@ -704,6 +747,9 @@ class Window(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    app.setApplicationName("meeting2txt")
+    app.setDesktopFileName("io.github.g3orgs.meeting2txt")
+    app.setWindowIcon(QIcon(str(Path(__file__).with_name("meeting2txt.svg"))))
     app.setStyle("Fusion")
     app.setFont(QFont("Noto Sans", 10))
     apply_theme(QSettings("meeting2txt", "recorder"), app)

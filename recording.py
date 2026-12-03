@@ -151,6 +151,33 @@ class Recording:
             raise
         return entry
 
+    def delete(self, project):
+        from speaker_names import named_srt_path, names_path
+
+        folder = self.folder
+        dedicated = folder.name == self.stem
+        day = folder.parent if dedicated else folder
+        if (day.parent.resolve() != Path(project).resolve()
+                or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day.name)
+                or day.is_symlink() or folder.is_symlink()):
+            raise ValueError("Der Aufnahmeordner liegt außerhalb der erwarteten Projektstruktur.")
+        with directory_lock(day):
+            if dedicated:
+                with directory_lock(folder):
+                    shutil.rmtree(folder)
+                return
+
+            # Older recordings share their date folder with other meetings.
+            files = TranscriptFiles.for_recording(self)
+            paths = [*self.paths, *files.pair(False), *files.pair(True),
+                     files.base_txt, files.speakers_txt, names_path(files), named_srt_path(files)]
+            for variant in ("Transkript", "Sprecher"):
+                for suffix in ("", " – bereinigt"):
+                    for extension in (".txt", ".srt", ".vtt"):
+                        paths.append(folder / f"{self.stem} – {variant}{suffix}{extension}")
+            for path in paths:
+                path.unlink(missing_ok=True)
+
     def renamed(self, title):
         name = clean_title(title)
         new = Recording(self.folder, self.stamp, name)

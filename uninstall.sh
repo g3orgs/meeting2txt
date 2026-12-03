@@ -46,8 +46,10 @@ else
     green=; amber=; reset=
 fi
 
-targets=("$data_dir" "$config_dir/recorder.conf" "$config_dir/openai-api-key")
-labels=("Programm, Umgebungen und Installationsprotokoll" "Globale Einstellungen")
+targets=("$data_dir" "$config_dir/recorder.conf" "$config_dir/openai-api-key"
+         "$(dirname "$data_dir")/applications/io.github.g3orgs.meeting2txt.desktop")
+labels=("Programm, Umgebungen und Installationsprotokoll" "Globale Einstellungen"
+        "OpenAI API-Schlüssel" "Desktop-Menüeintrag")
 if (( ! keep_models )); then
     targets+=("$hf_hub/models--Systran--faster-whisper-small"
               "$hf_hub/models--pyannote--speaker-diarization-community-1"
