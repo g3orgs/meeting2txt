@@ -73,7 +73,7 @@ def request_segments(url, model, key, audio, duration):
         raise ValueError("Der Server muss verbose_json mit Segment-Zeitstempeln liefern.") from error
 
 
-def transcribe(paths, progress, *, base_url, model, key, preview):
+def transcribe(paths, progress, *, base_url, model, key, preview, percent=None):
     url = endpoint(base_url)
     if not model.strip() or any(char in model for char in "\r\n"):
         raise ValueError("Bitte ein gültiges Transkriptionsmodell angeben.")
@@ -108,4 +108,6 @@ def transcribe(paths, progress, *, base_url, model, key, preview):
             if duration < CHUNK_SECONDS:
                 break
             offset += CHUNK_SECONDS
+        if percent:
+            percent("API-Transkription", round((track + 1) / len(paths) * 100))
     return sorted(result, key=lambda segment: (segment["start"], segment["end"], segment["track"]))

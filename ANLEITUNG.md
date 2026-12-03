@@ -73,7 +73,7 @@ Unter **⚙ → Aufnahme** gelten Format und Qualität für alle danach gestarte
 
 Die App speichert eine `.meeting2txt.srt` und den zugehörigen JSON-Zwischenstand neben den Audiodateien. Die Variante mit Sprecherzuordnung erhält die Endung `.meeting2txt.sprecher.srt` und einen eigenen Zwischenstand. Beim erneuten Öffnen lädt die App die gespeicherten Ergebnisse. Ein Import behält seine ursprüngliche Dateiendung als Teil des Ergebnisnamens, etwa `Besprechung.wav.meeting2txt.srt`.
 
-Unter **Einstellungen → Modelle** siehst du die tatsächliche Belegung der einzelnen Modelle im gewählten Cache. Dort kannst du das Bereinigungsmodell herunterladen oder jedes Modell einzeln löschen. Gemeinsam genutzte Programme müssen ein gelöschtes Modell bei Bedarf erneut laden.
+Unter **Einstellungen → Modelle** siehst du die tatsächliche Belegung der einzelnen Modelle im gewählten Cache. Jede Modellzeile zeigt den Status und die Aktionen **Download …** und **Löschen …**. Bei einem unvollständigen Download kannst du ihn ergänzen oder die bereits vorhandenen Dateien löschen. Gemeinsam genutzte Programme müssen ein gelöschtes Modell bei Bedarf erneut laden.
 
 ### Nacharbeit per Prompt
 
@@ -102,7 +102,7 @@ In der Python-Umgebung des Recorders startet `python -m unittest discover -s tes
 
 ## Sitzungslog zur Fehlersuche
 
-Unter **Einstellungen → Version** steht der Pfad des Sitzungslogs. Mit **Live-Log-Befehl kopieren** kannst du es im Terminal mitlesen. Für die zuletzt gestartete Sitzung geht auch:
+Unter **Einstellungen → Debug** kannst du das aktuelle Sitzungslog live lesen und kopieren. Modellscan, Downloadphasen, Abbrüche und Ergebnisse stehen dort mit Zeitstempel. Bei Fehlern erscheinen der Fehlertyp und, falls verfügbar, der HTTP-Status. Mit **Live-Log-Befehl kopieren** kannst du es im Terminal mitlesen. Für die zuletzt gestartete Sitzung geht auch:
 
 ```sh
 tail -F -- "${XDG_STATE_HOME:-$HOME/.local/state}/meeting2txt/latest.log"

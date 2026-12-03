@@ -159,7 +159,7 @@ class TranscriptDialog(QDialog):
         layout.addLayout(actions)
         progress_row = QHBoxLayout()
         self.progress_bar = QProgressBar()
-        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setRange(0, 100)
         self.progress_bar.setAccessibleName("Fortschritt der aktuellen Phase")
         self.progress_bar.hide()
         progress_row.addWidget(self.progress_bar, 1)
@@ -561,8 +561,9 @@ class TranscriptDialog(QDialog):
         args.extend(api_args)
         args.append(request_for(self.source))
         self.job_status.setText("API-Auftrag startet …" if remote else "Lokaler Auftrag startet …")
-        self.progress_bar.setRange(0, 0)
-        self.progress_bar.setFormat("Vorbereitung …")
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFormat("Vorbereitung · %p %")
         self.progress_bar.show()
         self.cpu_sample = None
         self.elapsed.start()
@@ -582,9 +583,17 @@ class TranscriptDialog(QDialog):
             if event["event"] == "percentage":
                 phase = event["text"]["phase"]
                 value = max(0, min(100, int(event["text"]["value"])))
-                self.progress_bar.setRange(0, 100)
-                self.progress_bar.setValue(value)
-                self.progress_bar.setFormat(f"{phase} {value} %")
+                base_end = 76 if self.requested_speakers else 98
+                recognition_end = base_end * 3 // 4
+                start, end = {
+                    "Spracherkennung": (5, recognition_end),
+                    "Zeitstempel": (recognition_end, base_end),
+                    "Sprecher erkennen": (78, 99),
+                    "API-Transkription": (5, base_end),
+                }.get(phase, (0, base_end))
+                overall = start + (end - start) * value // 100
+                self.progress_bar.setValue(max(self.progress_bar.value(), overall))
+                self.progress_bar.setFormat(f"{phase} · %p %")
                 continue
             if event["event"] == "partial":
                 if not self.cancelled and not self.results:
@@ -593,6 +602,7 @@ class TranscriptDialog(QDialog):
                 continue
             if event["event"] == "base":
                 log.info("Basistranskript verfügbar")
+                self.progress_bar.setValue(max(self.progress_bar.value(), 76 if self.requested_speakers else 98))
                 self.reload_results()
             elif event["event"] == "error":
                 log.error("Worker meldet einen Fehler · Typ=%s · HTTP=%s",
@@ -600,8 +610,8 @@ class TranscriptDialog(QDialog):
                 self.worker_error = event["text"]
             elif event["event"] == "progress":
                 log.info("Phase · %s", event["text"])
-                self.progress_bar.setRange(0, 0)
-                self.progress_bar.setFormat(event["text"])
+                self.progress_bar.setValue(max(5, self.progress_bar.value()))
+                self.progress_bar.setFormat(event["text"] + " · %p %")
             self.job_status.setText(event["text"])
 
     def read_errors(self):

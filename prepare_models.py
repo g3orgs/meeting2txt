@@ -1,11 +1,13 @@
 """Download and verify the token-free German transcription resources."""
 import argparse
 import importlib.metadata
+import json
 import sys
 import tempfile
 import wave
 from pathlib import Path
 
+from session_log import diagnostic_fields
 from speech import ASR_MODEL, _cached_model, _check_alignment_resources
 
 
@@ -34,21 +36,36 @@ def check():
     print("Bereit: WhisperX, deutsches Sprachmodell, Zeitstempelmodell und NLTK-Daten.")
 
 
-def download():
-    runtime_check()
-    from huggingface_hub import snapshot_download
-    import nltk
-    import torchaudio
+def download(model=None):
+    def stage(percent, label, estimate_mb=0, limit=None):
+        print(json.dumps({"percent": percent, "label": label, "estimate_mb": estimate_mb,
+                          "limit": limit}, ensure_ascii=False), flush=True)
 
-    print(f"Lade {ASR_MODEL} (rund 486 MB) …", flush=True)
-    snapshot_download(ASR_MODEL)
-    print("Lade deutsches Zeitstempelmodell …", flush=True)
-    torchaudio.pipelines.VOXPOPULI_ASR_BASE_10K_DE.get_model()
-    print("Lade deutsche Satzgrenzen …", flush=True)
-    if not nltk.download("punkt_tab", quiet=True):
-        raise RuntimeError("NLTK-Daten punkt_tab konnten nicht geladen werden.")
-    check()
-    smoke()
+    stage(0, "WhisperX-Laufzeitumgebung wird geprüft …")
+    runtime_check()
+    if model != "alignment":
+        from huggingface_hub import snapshot_download
+
+        stage(5, "Sprachmodell wird geladen …", 486, 95 if model else 55)
+        snapshot_download(ASR_MODEL)
+    if model != "base":
+        import nltk
+        import torchaudio
+
+        stage(5 if model else 55, "Deutsches Zeitstempelmodell wird geladen …", 378, 93)
+        torchaudio.pipelines.VOXPOPULI_ASR_BASE_10K_DE.get_model()
+        stage(93, "Deutsche Satzgrenzen werden geladen …")
+        if not nltk.download("punkt_tab", quiet=True):
+            raise RuntimeError("NLTK-Daten punkt_tab konnten nicht geladen werden.")
+    stage(96, "Modelldateien werden geprüft …")
+    if model == "base":
+        _cached_model(ASR_MODEL, ("model.bin", "tokenizer.json"))
+    elif model == "alignment":
+        _check_alignment_resources()
+    else:
+        check()
+        stage(99, "Spracherkennung und Zeitstempel werden offline getestet …")
+        smoke()
 
 
 def smoke():
@@ -78,10 +95,15 @@ if __name__ == "__main__":
     mode.add_argument("--download", action="store_true", help="fehlende Modelle laden und testen")
     mode.add_argument("--smoke", action="store_true", help="vorhandene Modelle offline starten")
     mode.add_argument("--runtime-check", action="store_true", help="nur WhisperX-Umgebung prüfen")
+    parser.add_argument("--model", choices=("base", "alignment"))
     args = parser.parse_args()
     try:
-        (download if args.download else smoke if args.smoke else
-         runtime_check if args.runtime_check else check)()
+        if args.download:
+            download(args.model)
+        else:
+            (smoke if args.smoke else runtime_check if args.runtime_check else check)()
     except Exception as error:
+        if args.download:
+            print(json.dumps(diagnostic_fields(error)), flush=True)
         print(f"Einrichtung unvollständig: {error}", file=sys.stderr)
         sys.exit(1)

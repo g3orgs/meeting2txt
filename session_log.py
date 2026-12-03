@@ -21,8 +21,11 @@ def component(name):
 
 def diagnostic_fields(error):
     cause = error.__cause__ or error.__context__
-    return {"error_type": type(error).__name__,
-            "http_status": cause.code if isinstance(cause, HTTPError) else None}
+    for item in (error, cause):
+        code = item.code if isinstance(item, HTTPError) else getattr(getattr(item, "response", None), "status_code", None)
+        if isinstance(code, int):
+            return {"error_type": type(error).__name__, "http_status": code}
+    return {"error_type": type(error).__name__, "http_status": None}
 
 
 def start(version):

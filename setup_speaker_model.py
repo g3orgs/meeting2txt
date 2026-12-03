@@ -1,8 +1,10 @@
 """Download the optional gated speaker model into the normal Hugging Face cache."""
 import argparse
 import getpass
+import json
 import sys
 
+from session_log import diagnostic_fields
 from speech import SPEAKER_MODEL, _cached_model
 
 REQUIRED = ("config.yaml", "segmentation/pytorch_model.bin",
@@ -13,14 +15,27 @@ def check():
     return _cached_model(SPEAKER_MODEL, REQUIRED)
 
 
+def progress(percent, label):
+    print(json.dumps({"percent": percent, "label": label, "estimate_mb": 0}), flush=True)
+
+
 def download():
     from huggingface_hub import snapshot_download
+    from tqdm.auto import tqdm
     token = (getpass.getpass("Hugging-Face-Lesetoken: ") if sys.stdin.isatty()
              else sys.stdin.readline().strip())
     if not token:
         raise ValueError("Ein persönlicher Hugging-Face-Lesetoken fehlt.")
-    snapshot_download(SPEAKER_MODEL, token=token)
+    class FileProgress(tqdm):
+        def __iter__(self):
+            for index, result in enumerate(self.iterable, 1):
+                progress(5 + 85 * index // self.total, f"Modelldateien geladen: {index}/{self.total} …")
+                yield result
+
+    progress(5, "Hugging-Face-Zugriff wird geprüft und Modelldateien werden geladen …")
+    snapshot_download(SPEAKER_MODEL, token=token, tqdm_class=FileProgress)
     del token
+    progress(95, "Dateien werden geprüft und das Sprechermodell wird lokal geladen …")
     path = check()
     from whisperx.diarize import DiarizationPipeline
     DiarizationPipeline(model_name=path, device="cpu")
@@ -38,6 +53,8 @@ if __name__ == "__main__":
             print(check())
     except Exception as error:
         # Authentication and network errors can contain private URL details.
+        if args.download:
+            print(json.dumps(diagnostic_fields(error)), flush=True)
         print("Sprechermodell nicht bereit. Bitte Modellbedingungen akzeptieren, "
               "Lesetoken und Internetverbindung prüfen. " + type(error).__name__, file=sys.stderr)
         sys.exit(1)

@@ -157,7 +157,8 @@ class RedactionDialog(QDialog):
 
         process.started.connect(send_request)
         self.status.setText("Text wird geprüft …")
-        self.progress.setRange(0, 0)
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
         self.progress.show()
         self.controls()
         process.start(sys.executable if self.remote else str(self.python), args)
@@ -172,8 +173,7 @@ class RedactionDialog(QDialog):
                 continue
             if "progress" in data:
                 log.info("Textblock wird geprüft · %d/%d", data["progress"], data["total"])
-                self.progress.setRange(0, data["total"])
-                self.progress.setValue(data["progress"] - 1)
+                self.progress.setValue(99 * (data["progress"] - 1) // data["total"])
                 self.status.setText(f"Prüfe Textblock {data['progress']} von {data['total']} …")
             elif "ids" in data:
                 self.ids = data["ids"]
@@ -190,10 +190,10 @@ class RedactionDialog(QDialog):
         self.read_events()
         self.process.deleteLater()
         self.process = None
-        self.progress.hide()
         if code:
             self.status.setText(self.error or "Vorgang fehlgeschlagen. Prüfe Modellumgebung und Speicher.")
         elif self.ids is not None:
+            self.progress.setValue(100)
             self.table.blockSignals(True)
             for index in self.ids:
                 self.table.item(index - 1, 0).setCheckState(Qt.CheckState.Checked)

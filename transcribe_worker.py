@@ -66,7 +66,7 @@ def run(source, speakers, *, remote=None):
             raise PermissionError(f"Im Ordner der Aufnahme fehlt die Schreibberechtigung: {files.prefix.parent}")
         if remote:
             from remote_transcription import transcribe
-            segments = transcribe(paths, progress, preview=preview, **remote)
+            segments = transcribe(paths, progress, preview=preview, percent=percent, **remote)
         else:
             segments = speech.transcribe(paths, progress, preview=preview, percent=percent)
         if isinstance(source, Recording) and len(paths) == 1:

@@ -8,6 +8,10 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QProcessEnvironment, QTimer
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QProgressBar, QVBoxLayout
 from cyber_button import CyberButton as QPushButton
+from model_cache import MODELS
+from session_log import component
+
+log = component("modelle.download")
 
 
 def storage_bytes(*directories):
@@ -35,9 +39,10 @@ class BaseModelSetupDialog(QDialog):
         "Das deutsche Zeitstempelmodell VoxPopuli ist unter CC BY-NC 4.0 "
         "für nicht kommerzielle Nutzung lizenziert. Details unter Einstellungen → Version → Lizenzen.")
 
-    def __init__(self, python, parent=None, cache_dir=None):
+    def __init__(self, python, parent=None, cache_dir=None, *, model=None):
         super().__init__(parent)
         self.python = python
+        self.model = model
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self.process = None
         self.baseline = 0
@@ -47,14 +52,20 @@ class BaseModelSetupDialog(QDialog):
         self.setWindowTitle(self.title)
         self.resize(570, 260)
         layout = QVBoxLayout(self)
-        description = QLabel(self.description)
+        descriptions = {
+            "base": "Das Sprachmodell benötigt etwa 486 MB und wird lokal gespeichert.",
+            "alignment": "Das deutsche Zeitstempelmodell benötigt etwa 378 MB. "
+                         "Die Daten für deutsche Satzgrenzen werden mitgeladen.",
+        }
+        description = QLabel(descriptions.get(model, self.description))
         description.setWordWrap(True)
         layout.addWidget(description)
         self.stage = QLabel("Jetzt herunterladen oder später unter Einstellungen → Modelle starten.")
         self.stage.setWordWrap(True)
         layout.addWidget(self.stage)
         self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
         self.progress.hide()
         layout.addWidget(self.progress)
         self.transfer = QLabel("")
@@ -78,10 +89,16 @@ class BaseModelSetupDialog(QDialog):
         hub = self.cache_dir or Path(os.environ.get("HF_HUB_CACHE") or
                                      Path(os.environ.get("HF_HOME") or cache_home / "huggingface") / "hub")
         torch = Path(os.environ.get("TORCH_HOME") or cache_home / "torch")
-        return hub, torch
+        repository = MODELS["base"][0]
+        return hub / ("models--" + repository.replace("/", "--")), torch / "hub" / "checkpoints"
 
-    def download(self):
+    def download(self, *, payload=None):
+        log.info("Download angefordert · Worker=%s · Modell=%s", self.worker, self.model or "Standard")
         self.error = ""
+        self.failure = {}
+        self.active_stage = None
+        self.stage_bytes = 0
+        self.progress.setValue(0)
         self.baseline = self.last_bytes = storage_bytes(*self.cache_paths())
         self.last_time = time.monotonic()
         process = QProcess(self)
@@ -90,6 +107,12 @@ class BaseModelSetupDialog(QDialog):
         if self.cache_dir:
             environment.insert("HF_HUB_CACHE", str(self.cache_dir))
         process.setProcessEnvironment(environment)
+        if payload is not None:
+            def send():
+                process.write(payload)
+                process.closeWriteChannel()
+
+            process.started.connect(send)
         process.readyReadStandardOutput.connect(self.read_output)
         process.readyReadStandardError.connect(self.read_error)
         process.finished.connect(self.finished_download)
@@ -100,15 +123,30 @@ class BaseModelSetupDialog(QDialog):
         self.stage.setText("Modelle werden geladen und danach lokal geprüft …")
         self.transfer.setText("0 MB geladen · 0 MB/s")
         self.timer.start()
-        process.start(str(self.python), ["-u", str(Path(__file__).with_name(self.worker)), "--download"])
+        args = ["-u", str(Path(__file__).with_name(self.worker)), "--download"]
+        if self.model:
+            args.extend(["--model", self.model])
+        process.start(str(self.python), args)
 
     def read_output(self):
         if not self.process:
             return
-        output = bytes(self.process.readAllStandardOutput()).decode(errors="replace")
-        for line in output.splitlines():
-            if line.strip():
-                self.stage.setText(line.strip())
+        while self.process.canReadLine():
+            try:
+                progress = json.loads(bytes(self.process.readLine()))
+            except ValueError:
+                continue
+            if not isinstance(progress, dict):
+                continue
+            if "error_type" in progress:
+                self.failure = progress
+            if "percent" not in progress:
+                continue
+            self.active_stage = progress
+            self.stage.setText(progress["label"])
+            self.progress.setValue(progress["percent"])
+            log.info("Worker=%s · %d %% · %s", self.worker, progress["percent"], progress["label"])
+            self.stage_bytes = storage_bytes(*self.cache_paths())
 
     def read_error(self):
         if self.process:
@@ -122,6 +160,12 @@ class BaseModelSetupDialog(QDialog):
         downloaded = max(0, current - self.baseline) / 1048576
         self.transfer.setText(f"{downloaded:.1f} MB geladen · {speed:.1f} MB/s")
         self.last_bytes, self.last_time = current, now
+        stage = self.active_stage
+        if stage and stage["estimate_mb"]:
+            fraction = max(0, current - self.stage_bytes) / (stage["estimate_mb"] * 1_000_000)
+            portion = int(fraction * (stage["limit"] - stage["percent"]))
+            percent = min(stage["limit"] - 1, stage["percent"] + portion)
+            self.progress.setValue(max(self.progress.value(), percent))
 
     def finished_download(self, code, *_):
         if not self.process:
@@ -134,21 +178,31 @@ class BaseModelSetupDialog(QDialog):
         self.process = None
         self.download_button.setEnabled(True)
         if code == 0:
+            log.info("Download und Prüfung erfolgreich · Worker=%s", self.worker)
             self.download_succeeded()
         else:
-            self.progress.hide()
+            log.error("Download oder Prüfung fehlgeschlagen · Worker=%s · Exit=%d · Fortschritt=%d %% · Fehler=%s · HTTP=%s",
+                      self.worker, code, self.progress.value(), self.failure.get("error_type", "unbekannt"),
+                      self.failure.get("http_status") or "–")
             self.stage.setText("Download oder Prüfung fehlgeschlagen. " +
                                (self.error.strip() or "Internetverbindung und Speicherplatz prüfen."))
 
     def download_succeeded(self):
-        self.accept()
+        self.progress.setValue(100)
+        self.stage.setText("Download abgeschlossen. Die Modelldateien sind geprüft.")
+        self.download_button.setText("Fertig")
+        self.download_button.clicked.disconnect(self.download)
+        self.download_button.clicked.connect(self.accept)
+        self.later_button.hide()
 
     def reject(self):
         self.timer.stop()
         if self.process:
-            self.process.kill()
-            self.process.waitForFinished(1500)
-            self.process = None
+            log.info("Download abgebrochen · Worker=%s · Fortschritt=%d %%", self.worker, self.progress.value())
+            process, self.process = self.process, None
+            process.kill()
+            process.waitForFinished(1500)
+            process.deleteLater()
         super().reject()
 
 
@@ -183,8 +237,17 @@ class RedactionModelSetupDialog(BaseModelSetupDialog):
                 progress = json.loads(bytes(self.process.readLine()))
             except ValueError:
                 continue
+            if not isinstance(progress, dict):
+                continue
+            if "error_type" in progress:
+                self.failure = progress
             if progress.get("stage") not in {"downloading", "checking"}:
                 continue
+            previous = self.download_progress
+            if (not previous or previous["stage"] != progress["stage"]
+                    or progress["ready"] * 10 // progress["total"] != previous["ready"] * 10 // previous["total"]):
+                log.info("Qwen · Phase=%s · %.1f / %.1f MB", progress["stage"],
+                         progress["ready"] / 1_000_000, progress["total"] / 1_000_000)
             if progress["received"] > (self.download_progress or {}).get("received", 0):
                 self.last_data = time.monotonic()
             self.download_progress = progress

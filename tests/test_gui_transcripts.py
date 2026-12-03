@@ -31,7 +31,8 @@ class TranscriptWorkflowTest(unittest.TestCase):
             shutil.copyfile(here.with_name("workflow_speech.py"), code / "speech.py")
             env = {**os.environ, "M2T_QA_DIR": str(root), "MEETING2TXT_WHISPERX_PYTHON": sys.executable,
                    "XDG_CONFIG_HOME": str(root/"config"), "XDG_STATE_HOME": str(root/"state"),
-                   "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORM": "offscreen", "HF_HUB_CACHE": str(root / "model-cache"),
+                   "TORCH_HOME": str(root / "torch-cache"),
                    "PULSE_SERVER": "unix:" + str(root/"no-audio-server")}
             check = subprocess.run([sys.executable, str(here), "--exercise"], cwd=code, env=env,
                                    capture_output=True, text=True, timeout=90)
@@ -348,7 +349,9 @@ def exercise():
     assert speaker_settings.model_scan is None
     with patch("settings_dialog.SpeakerSetupDialog") as setup:
         setup.return_value.exec.return_value = 1
-        speaker_settings.model_button.click()
+        assert speaker_settings.download_buttons["speaker"].isEnabled()
+        assert not speaker_settings.delete_buttons["speaker"].isEnabled()
+        speaker_settings.download_buttons["speaker"].click()
         setup.assert_called_once()
     assert speaker_settings.model_setup_done
     deadline = time.monotonic() + 5
@@ -358,8 +361,9 @@ def exercise():
     assert speaker_settings.model_scan is None
     with patch("settings_dialog.BaseModelSetupDialog") as base_setup:
         base_setup.return_value.exec.return_value = 1
-        speaker_settings.base_download_button.click()
+        speaker_settings.download_buttons["base"].click()
         base_setup.assert_called_once()
+        assert base_setup.call_args.kwargs["model"] == "base"
     speaker_settings.close()
     job.speakers.setChecked(True)
     failure.touch()
@@ -406,7 +410,7 @@ def exercise():
     pause.touch()
     job.run_button.click()
     wait_for(job, lambda: len(trace("diar")) == 2)
-    wait_for(job, lambda: job.progress_bar.format() == "Sprecher erkennen 45 %")
+    wait_for(job, lambda: job.progress_bar.format() == "Sprecher erkennen · %p %" and job.progress_bar.value() == 87)
     assert "Basistranskript gespeichert" in job.job_status.text()
     job.cancel_button.click()
     wait_idle(job)
