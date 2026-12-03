@@ -2,6 +2,10 @@
 
 Lokaler Meeting-Recorder für Linux mit PySide6 und deutscher Offline-Transkription. Die Aufnahme läuft über PulseAudio oder die PulseAudio-Schnittstelle von PipeWire.
 
+## Sprache auswählen
+
+Öffne **⚙ → Sprache**, wähle **Deutsch** oder **English** und klicke auf **Speichern**. Die Auswahl gilt auch beim nächsten Start. Unter **Einstellungen → Hilfe** öffnet sich die Anleitung in der gewählten Sprache, auch offline. Die Spracherkennung verwendet in beiden Varianten das deutsche Sprachprofil.
+
 ## Installation auf Linux
 
 Der Installer unterstützt Linux auf x86_64. Lade das `tar.gz` unter [GitHub Releases](https://github.com/g3orgs/meeting2txt/releases/latest) herunter und führe im entpackten Ordner aus:
@@ -13,9 +17,11 @@ bash install.sh
 Der eigene App-Code ist unter Apache 2.0 lizenziert. Das standardmäßig geladene
 deutsche Zeitstempelmodell VoxPopuli ist unter CC BY-NC 4.0 für nicht
 kommerzielle Nutzung lizenziert. Details findest du unter **Einstellungen →
-Version → Lizenzen** oder in den [Hinweisen zu Drittkomponenten](THIRD_PARTY_NOTICES.md).
+Version → Lizenzen** oder in den [Hinweisen zu Drittkomponenten](THIRD_PARTY_NOTICES.md#deutsch).
 
 Das Skript zeigt jeden der acht Installationsschritte mit einer Nummer wie `[1/8]` sowie grüne, rote und gelbe Statuspunkte. Auch ohne Farbausgabe stehen **OK**, **FEHLER** und **HINWEIS** bei den Meldungen. Details stehen in `~/.local/share/meeting2txt/install.log` (oder unter `XDG_DATA_HOME`). Es installiert fehlende Systemprogramme über `apt`, `dnf` oder `pacman` und fragt nur dafür nach `sudo`. Fehlende FFmpeg-Funktionen versucht es über die passenden Distributionspakete zu ergänzen und prüft sie erneut. Es prüft Python 3.10 bis 3.13, `pactl`, `ffmpeg`/`ffplay`, PulseAudio-Eingabe und die Encoder für Opus, FLAC, MP3 und Ogg Vorbis. Bei einem ungeeigneten Python zeigt es gefundene Interpreter mit Pfad und Version sowie die Distribution an und schreibt diese Diagnose ins Installationsprotokoll. Falls der Paketmanager keine passende Version anbietet, lädt es über `curl` oder `wget` den offiziellen uv-Installer und richtet Python 3.12 unter `~/.local/share/meeting2txt/python` ein. Das System-Python bleibt dabei unverändert; die Dateien entfernt `uninstall.sh` wieder. Danach richtet es zwei getrennte Python-Umgebungen im Benutzerverzeichnis ein: PySide6 für die Oberfläche und WhisperX 3.8.6 mit CPU-PyTorch für die Transkription. Die Sprachmodelle werden erst beim ersten Programmstart angeboten. Für Python-Pakete und Modelle sollten mehrere Gigabyte Speicher und eine stabile Internetverbindung eingeplant werden. Auf anderen Distributionen kann das Skript vorhandene Systemprogramme nutzen; fehlen sie, zeigt es die benötigten Programme an.
+
+Auch der Installer und der Deinstaller unterstützen beide Sprachen. In der Shell hat `MEETING2TXT_LANGUAGE` Vorrang vor der gespeicherten App-Sprache und der Systemsprache. Mit `MEETING2TXT_LANGUAGE=en bash install.sh --dry-run` siehst du die Installationsvorschau auf Englisch.
 
 Vorab die Schritte anzeigen oder eine vorhandene Installation prüfen:
 
@@ -30,7 +36,7 @@ Versionsnummer erst nach erfolgreicher Installationsprüfung.
 
 Nach erfolgreicher Installation startet `~/.local/bin/meeting2txt` die App. Falls dieser Ordner nicht im `PATH` steht, den vollständigen Pfad verwenden. Bei Problemen zeigt `bash ~/.local/share/meeting2txt/app/install.sh --check` fehlende Komponenten; mit `bash ~/.local/share/meeting2txt/app/install.sh` kann die Einrichtung fortgesetzt werden (bei abweichendem `XDG_DATA_HOME` den Pfad anpassen). `bash start.sh` im Projektordner bleibt für die Entwicklung möglich.
 
-Zum Entfernen erst `~/.local/share/meeting2txt/app/uninstall.sh --dry-run` ansehen und dann `~/.local/share/meeting2txt/app/uninstall.sh` ausführen. Die installierte Datei ist ausführbar. Auf einem Projektlaufwerk mit gesperrten Ausführungsrechten kann die Quelldatei weiterhin mit `bash uninstall.sh` gestartet werden. Das Skript zeigt alle betroffenen Pfade und verlangt die Eingabe `DEINSTALLIEREN`. Es löscht App, Startlink, globale Einstellungen und die genau benannten Modellcaches, auch in einem über die Einstellungen gewählten Cache-Ordner. Mit `--keep-models` bleiben die Modellcaches erhalten; sie können auch von anderen Programmen verwendet werden. Projektordner mit Aufnahmen und Transkripten bleiben bestehen.
+Zum Entfernen erst `~/.local/share/meeting2txt/app/uninstall.sh --dry-run` ansehen und dann `~/.local/share/meeting2txt/app/uninstall.sh` ausführen. Die installierte Datei ist ausführbar. Auf einem Projektlaufwerk mit gesperrten Ausführungsrechten kann die Quelldatei weiterhin mit `bash uninstall.sh` gestartet werden. Das Skript zeigt alle betroffenen Pfade und verlangt die Eingabe des angezeigten Bestätigungsworts (auf Deutsch `DEINSTALLIEREN`, auf Englisch `UNINSTALL`). Es löscht App, Startlink, globale Einstellungen und die genau benannten Modellcaches, auch in einem über die Einstellungen gewählten Cache-Ordner. Mit `--keep-models` bleiben die Modellcaches erhalten; sie können auch von anderen Programmen verwendet werden. Projektordner mit Aufnahmen und Transkripten bleiben bestehen.
 
 ### Optionale Sprechererkennung
 
@@ -57,21 +63,23 @@ Vor dem Senden zeigt die App die Zieladresse zur Bestätigung an. Lange Aufnahme
 3. Mit **5 s Tonprobe** beide Spuren testen und einzeln anhören. Tonproben werden temporär gespeichert und beim Schließen entfernt.
 4. Bei Bedarf **Mikrofon nicht aufnehmen** oder **Gesprächston nicht aufnehmen** aktivieren. So entsteht nur die gewählte Spur; wenn beide Haken gesetzt sind, ist der Aufnahmeknopf gesperrt. Die Pegelvorschau und die Tonprobe zeigen weiterhin beide Quellen.
 5. **Aufnahme starten** und mit **Stopp** abschließen. Die Mono-Audiodateien liegen unter `Projektordner/JJJJ-MM-TT/HH-MM-SS Meetingtitel/`. Ohne Titel trägt der Aufnahmeordner nur die Startzeit. `aufnahme.json` hält Format, Qualität und vorhandene Spuren fest.
-6. In der Aufnahmeliste siehst du die Dauer in Minuten und die Gesamtgröße der Audiospuren in MB. Über **Anhören / Transkribieren …** öffnest du das Transkriptfenster mit dem Player für Mikrofon und Gesprächston. Im Player springst du per Klick oder Ziehen auf dem Suchbalken zu einer anderen Stelle und kannst pausieren. Über die Häkchen für Mikrofon und Gesprächston wählst du im Player, welche Spuren du hörst. **Titel ändern** benennt den Aufnahmeordner, die Audiodateien und vorhandene Transkriptdateien zusammen um. Ältere Aufnahmen direkt im Tagesordner bleiben erreichbar und erhalten beim Umbenennen einen eigenen Aufnahmeordner.
+6. In der Aufnahmeliste siehst du die Dauer in Minuten und die Gesamtgröße der Audiospuren in MB. Über **Anhören / Transkribieren …** öffnest du das Transkriptfenster mit dem Player für Mikrofon und Gesprächston. Im Player springst du per Klick oder Ziehen auf dem Suchbalken zu einer anderen Stelle und kannst pausieren. Über die Häkchen für Mikrofon und Gesprächston wählst du im Player, welche Spuren du hörst. **Titel ändern** benennt den Aufnahmeordner, die Audiodateien und vorhandene Transkriptdateien zusammen um. Ältere Aufnahmen direkt im Tagesordner bleiben erreichbar und erhalten beim Umbenennen einen eigenen Aufnahmeordner. Mit **Aufnahme löschen** entfernst du die markierte Aufnahme und die zugehörigen Dateien nach Bestätigung im Dialog.
 
 Unter **⚙ → Aufnahme** gelten Format und Qualität für alle danach gestarteten Aufnahmen, bis sie wieder geändert werden. Zur Wahl stehen Opus (24/32/48 kbit/s), FLAC (Schnell/Standard/Kompakt), MP3 (64/96/128 kbit/s) und Ogg Vorbis (48/64/96 kbit/s). Standard ist Opus mit 32 kbit/s. Die FLAC-Stufen ändern nur die Kompression und Rechenzeit; die Audiodaten bleiben verlustfrei.
 
 ## Transkribieren
 
-1. Eine Aufnahme in der Liste markieren und **Transkribieren …** wählen. Für eine vorhandene FLAC-, WAV-, OGG-, MP3- oder Opus-Datei **Audiodatei öffnen …** verwenden. Diese Datei wird direkt transkribiert. Mit **Ins Projekt importieren …** wird eine fremde Audiodatei dagegen in einen neuen Aufnahmeordner des gewählten Projekts kopiert und in der Projektliste angezeigt. WAV wird dabei in FLAC umgewandelt.
+1. Eine Aufnahme in der Liste markieren und **Anhören / Transkribieren …** wählen. Für eine vorhandene FLAC-, WAV-, OGG-, MP3- oder Opus-Datei **Audiodatei öffnen …** verwenden. Diese Datei wird direkt transkribiert. Mit **Ins Projekt importieren …** wird eine fremde Audiodatei dagegen in einen neuen Aufnahmeordner des gewählten Projekts kopiert und in der Projektliste angezeigt. WAV wird dabei in FLAC umgewandelt.
 2. Im Transkriptfenster bei Bedarf **Sprecher unterscheiden** aktivieren und **Transkribieren** anklicken. Die Anzeige zeigt Laufzeit, CPU-Gesamtauslastung und den Fortschritt der aktuellen Phase. Vorläufiger Text erscheint, sobald WhisperX einen Sprachabschnitt erkannt hat. Nach dem Zeitabgleich ist das Basistranskript verfügbar. Wenn Sprecher unterschieden werden sollen, läuft anschließend die Sprecherzuordnung mit eigener Prozentanzeige. Der Auftrag lässt sich über **Abbrechen** stoppen.
 3. Bei Recorder-Aufnahmen steht **Ich** für das Mikrofon und **Gespräch** für den Wiedergabeton. Die App transkribiert jede vorhandene Spur und sortiert die Segmente nach Startzeit. Beim Dateiimport verarbeitet sie die Datei als eine gemeinsame Spur.
 4. Die optionale Sprecherzuordnung kennzeichnet Stimmen als **Sprecher 1**, **Sprecher 2** usw. Sie bearbeitet die Gesprächsspur oder die importierte Datei. Eine reine Mikrofonaufnahme behält das Label **Ich**. Im selben Fenster kann man die Zuordnung auch später über **Sprecher unterscheiden → Sprecher zuordnen** starten. Nach einem Abbruch in dieser Phase lässt sie sich mit dem gespeicherten Basistranskript wiederholen. Wenn du den Sprechern später Namen zuordnest, aktualisiert meeting2txt die automatisch erzeugte Sprecher-TXT und die SRT mit Namen. Für frühere manuell gespeicherte Exporte kannst du im Transkriptfenster erneut **Exportieren …** wählen.
 5. Nach der Transkription entsteht automatisch eine lesbare `.meeting2txt.txt` neben der SRT. Bei optionaler Sprecherzuordnung entsteht zusätzlich `.meeting2txt.sprecher.txt`. Im Fenster lässt sich die Fassung lesen; **SRT öffnen** öffnet die Untertitel mit dem zugeordneten Programm. Unter **Exportieren …** stehen Text, SRT, WebVTT und Audacity-Textmarken für einen frei gewählten Zielort zur Wahl. Die Audacity-Datei lässt sich über **Datei → Importieren → Textmarken** zur Tonspur laden.
 
-Über **⚙** öffnet sich das Einstellungsfenster. Links stehen **Aufnahme**, **Sprecher**, **Modelle**, **Darstellung**, **Version** und **Hilfe**. **Cyberpunk HUD** ist die Vorgabe für neue Installationen. Unter **Darstellung** kann zwischen **Hell**, **Dunkel** und **Cyberpunk HUD** gewählt werden; die Auswahl gilt sofort für alle Fenster und bleibt für spätere Starts erhalten. Im Bereich **Sprecher** lassen sich Namen als einzelne Tabellenzeilen hinzufügen, entfernen, bearbeiten und mit den Pfeiltasten verschieben. Nach dem Speichern stehen sie im Transkriptfenster für jedes erkannte Sprecherlabel als Dropdown zur Wahl. Beispielsweise kann **Sprecher 1 → Person A** gesetzt werden. Die Zuordnung wird je Aufnahme gespeichert und erscheint in Vorschau und Export. Die zugeordnete SRT heißt `.namen.srt` und wird bei einer Namensänderung aktualisiert. Unter **Version** findest du die Versionsnummer und den Link zum GitHub-Repository. **Hilfe** öffnet diese Anleitung direkt in der App, auch offline.
+Über **⚙** öffnet sich das Einstellungsfenster. Links erreichst du unter anderem **Sprache**, **Aufnahme**, **Sprecher**, **Modelle**, **Transkription**, **Nacharbeit**, **Darstellung**, **Debug**, **Version** und **Hilfe**. **Cyberpunk HUD** ist die Vorgabe für neue Installationen. Unter **Darstellung** kann zwischen **Hell**, **Dunkel** und **Cyberpunk HUD** gewählt werden; die Auswahl gilt sofort für alle Fenster und bleibt für spätere Starts erhalten. Im Bereich **Sprecher** lassen sich Namen als einzelne Tabellenzeilen hinzufügen, entfernen, bearbeiten und mit den Pfeiltasten verschieben. Nach dem Speichern stehen sie im Transkriptfenster für jedes erkannte Sprecherlabel als Dropdown zur Wahl. Beispielsweise kann **Sprecher 1 → Person A** gesetzt werden. Die Zuordnung wird je Aufnahme gespeichert und erscheint in Vorschau und Export. Die zugeordnete SRT heißt `.namen.srt` und wird bei einer Namensänderung aktualisiert. Unter **Version** findest du die Versionsnummer und den Link zum GitHub-Repository. **Hilfe** öffnet diese Anleitung direkt in der App, auch offline.
 
 Die App speichert eine `.meeting2txt.srt` und den zugehörigen JSON-Zwischenstand neben den Audiodateien. Die Variante mit Sprecherzuordnung erhält die Endung `.meeting2txt.sprecher.srt` und einen eigenen Zwischenstand. Beim erneuten Öffnen lädt die App die gespeicherten Ergebnisse. Ein Import behält seine ursprüngliche Dateiendung als Teil des Ergebnisnamens, etwa `Besprechung.wav.meeting2txt.srt`.
+
+Nach einem Umzug wählst du den neuen Projektordner im Hauptfenster. Das Transkriptfenster kann vorhandene SRT-Dateien auch ohne passenden JSON-Zwischenstand anzeigen und exportieren. In diesem Fall erscheint ein Hinweis, dass die Zuordnung zur Audiodatei ungeprüft ist.
 
 Unter **Einstellungen → Modelle** siehst du die tatsächliche Belegung der einzelnen Modelle im gewählten Cache. Jede Modellzeile zeigt den Status und die Aktionen **Download …** und **Löschen …**. Bei einem unvollständigen Download kannst du ihn ergänzen oder die bereits vorhandenen Dateien löschen. Gemeinsam genutzte Programme müssen ein gelöschtes Modell bei Bedarf erneut laden.
 
@@ -95,10 +103,17 @@ Der Installer richtet WhisperX unter `~/.local/share/meeting2txt/whisperx-env` e
 
 Der getestete Stand verwendet **WhisperX 3.8.6**, das deutsche Sprachprofil, Whisper **small** und **int8** auf der CPU. Für den Offline-Betrieb benötigt die WhisperX-Umgebung das lokale Whisper-Modell `Systran/faster-whisper-small`, das deutsche Torchaudio-Alignment-Modell und die deutschen NLTK-Satzgrenzen (`punkt_tab`). Für die Sprecherzuordnung kommt das bereits lokal eingerichtete Modell `pyannote/speaker-diarization-community-1` hinzu.
 
+## Weitere Oberflächensprache ergänzen
+
+1. Kopiere `locales/en/` nach `locales/<sprachcode>/`. Trage in `language.json` den Eigennamen der Sprache ein, etwa `{"name": "Français"}`.
+2. Übersetze in den UTF-8-JSON-Dateien jeweils den Wert rechts vom deutschen Originaltext. Platzhalter wie `{name}` müssen dieselben Namen behalten und können im Satz verschoben werden. In `numbers.json` hinterlegst du für das deutsche Komma das Dezimaltrennzeichen der neuen Sprache, für Englisch etwa `{",": "."}`.
+3. Der Installer verwendet `installer.tsv`, damit die Sprachauswahl bereits vor der Installation von Python funktioniert. Jede Zeile enthält den Originaltext und die Übersetzung, getrennt durch einen Tabulator. Behalte die Reihenfolge der printf-Platzhalter bei.
+4. Lege eine übersetzte Offline-Anleitung als `MANUAL.<sprachcode>.md` neben `MANUAL.en.md` ab. Fehlt diese Übersetzung, öffnet die App die englische Anleitung.
+5. Öffne die neue Sprache in den Einstellungen und prüfe die Anzeigen und Aktionen.
+
 ## Tests
 
-In der Python-Umgebung des Recorders startet `python -m unittest discover -s tests` die Regressionstests. Der GUI-Test verwendet temporäre Aufnahmen und einen kontrollierten Ersatz für die Sprachmodelle, um Abbruch, Wiederholung, Import und Export reproduzierbar zu prüfen.
-
+In der Python-Umgebung des Recorders startet `python -m unittest discover -s tests` die Regressionstests. Der GUI-Test verwendet temporäre Aufnahmen und einen kontrollierten Ersatz für die Sprachmodelle, um Abbruch, Wiederholung, Import und Export reproduzierbar zu prüfen. Die Hauptfenster-Screenshots in der README zeigen Demo-Aufnahmen.
 
 ## Sitzungslog zur Fehlersuche
 

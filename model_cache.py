@@ -6,6 +6,8 @@ import stat
 import sys
 from pathlib import Path
 
+from i18n import WorkerMessage, tr
+
 
 MODELS = {
     "base": ("Systran/faster-whisper-small", ("model.bin", "tokenizer.json")),
@@ -18,6 +20,13 @@ REDACTION_REPOSITORY = "Qwen/Qwen2.5-1.5B-Instruct"
 REDACTION_REVISION = "fb163acb387a011a0cd205b259aa1b253299a05d"
 REDACTION_FILES = ("config.json", "generation_config.json", "model.safetensors",
                    "tokenizer.json", "tokenizer_config.json", "vocab.json", "merges.txt")
+
+
+class MissingCachedModel(RuntimeError):
+    def __init__(self, repository):
+        self.repository = repository
+        super().__init__(WorkerMessage(
+            "Das Modell {repository} fehlt im lokalen Modellcache oder ist unvollständig.", repository=repository))
 
 
 def alignment_path():
@@ -79,7 +88,7 @@ def delete_model(cache, key):
     elif key != "alignment":
         shutil.rmtree(path)
     else:
-        raise ValueError(f"Die Checkpoint-Datei ist ein Verzeichnis: {path}")
+        raise ValueError(tr("Die Checkpoint-Datei ist ein Verzeichnis: {path}", path=path))
 
 
 def model_storage_bytes(cache, alignment):

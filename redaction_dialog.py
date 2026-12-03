@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from base_model_setup_dialog import RedactionModelSetupDialog
 from cyber_button import CyberButton as QPushButton
+from i18n import tr
 from model_cache import configured_cache, default_cache
 from redact_worker import model_path
 from text_processing_dialog import confirm_send
@@ -23,7 +24,7 @@ log = component("bereinigung")
 class RedactionDialog(QDialog):
     def __init__(self, segments, python, settings, parent=None, *, remote=None):
         super().__init__(parent)
-        self.setWindowTitle("Private Stellen bereinigen · meeting2txt")
+        self.setWindowTitle(tr("Private Stellen bereinigen · meeting2txt"))
         self.resize(820, 600)
         self.segments = segments
         self.python = python
@@ -34,27 +35,27 @@ class RedactionDialog(QDialog):
         self.selected = set()
 
         layout = QVBoxLayout(self)
-        description = QLabel("Markierte Abschnitte werden im Export durch [privat] ersetzt. "
-                             "Prüfe auch unmarkierte Abschnitte und die Sprechernamen.")
+        description = QLabel(tr("Markierte Abschnitte werden im Export durch [privat] ersetzt. "
+                             "Prüfe auch unmarkierte Abschnitte und die Sprechernamen."))
         description.setWordWrap(True)
         layout.addWidget(description)
-        self.rule = QLineEdit("Private Nebengespräche, private Adressen und Telefonnummern")
+        self.rule = QLineEdit(tr("Private Nebengespräche, private Adressen und Telefonnummern"))
         self.rule.setMaxLength(2000)
-        self.rule.setAccessibleName("Regel für private Inhalte")
+        self.rule.setAccessibleName(tr("Regel für private Inhalte"))
         layout.addWidget(self.rule)
         actions = QHBoxLayout()
-        self.download_button = QPushButton("Modell herunterladen (3,1 GB) …")
+        self.download_button = QPushButton(tr("Modell herunterladen (3,1 GB) …"))
         self.download_button.clicked.connect(self.setup_model)
         actions.addWidget(self.download_button)
-        self.suggest_button = QPushButton("Vorschläge suchen" if remote else "Lokal Vorschläge suchen")
+        self.suggest_button = QPushButton(tr("Vorschläge suchen") if remote else tr("Lokal Vorschläge suchen"))
         self.suggest_button.clicked.connect(self.start)
         actions.addWidget(self.suggest_button)
         actions.addStretch()
         layout.addLayout(actions)
         self.status = QLabel(
-            "Du kannst Abschnitte direkt in der Liste auswählen."
+            tr("Du kannst Abschnitte direkt in der Liste auswählen.")
             if self.python or self.remote else
-            "Die WhisperX-Umgebung fehlt. Du kannst Abschnitte von Hand auswählen.")
+            tr("Die WhisperX-Umgebung fehlt. Du kannst Abschnitte von Hand auswählen."))
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -62,7 +63,7 @@ class RedactionDialog(QDialog):
         self.progress.hide()
         layout.addWidget(self.progress)
         self.table = QTableWidget(len(segments), 3)
-        self.table.setHorizontalHeaderLabels(["Privat", "Zeit · Sprecher", "Originaltext"])
+        self.table.setHorizontalHeaderLabels([tr("Privat"), tr("Zeit · Sprecher"), tr("Originaltext")])
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -83,10 +84,10 @@ class RedactionDialog(QDialog):
         self.table.itemChanged.connect(self.controls)
         layout.addWidget(self.table, 1)
         bottom = QHBoxLayout()
-        self.export_button = QPushButton("Bereinigte Kopie exportieren …")
+        self.export_button = QPushButton(tr("Bereinigte Kopie exportieren …"))
         self.export_button.clicked.connect(self.accept_selection)
         bottom.addWidget(self.export_button)
-        self.cancel_button = QPushButton("Schließen")
+        self.cancel_button = QPushButton(tr("Schließen"))
         self.cancel_button.clicked.connect(self.cancel_or_close)
         bottom.addWidget(self.cancel_button)
         bottom.addStretch()
@@ -107,7 +108,7 @@ class RedactionDialog(QDialog):
         self.suggest_button.setEnabled(idle and bool(self.remote or (installed and self.python is not None))
                                        and bool(self.rule.text().strip()))
         self.export_button.setEnabled(idle and bool(self.marked()))
-        self.cancel_button.setText("Vorgang abbrechen" if not idle else "Schließen")
+        self.cancel_button.setText(tr("Vorgang abbrechen") if not idle else tr("Schließen"))
 
     def accept_selection(self):
         self.selected = self.marked()
@@ -118,7 +119,7 @@ class RedactionDialog(QDialog):
         dialog = RedactionModelSetupDialog(self.python, self, cache_dir=self.cache)
         try:
             if dialog.exec():
-                self.status.setText("Modell bereit. Die Suche läuft offline.")
+                self.status.setText(tr("Modell bereit. Die Suche läuft offline."))
         finally:
             dialog.deleteLater()
         self.controls()
@@ -126,7 +127,7 @@ class RedactionDialog(QDialog):
     def start(self):
         if self.remote and not confirm_send(self, self.remote):
             return
-        log.info("Bereinigung startet · Anbieter=%s", self.remote["backend"] if self.remote else "local")
+        log.info(tr("Bereinigung startet · Anbieter=%s"), self.remote["backend"] if self.remote else "local")
         process = QProcess(self)
         self.process = process
         self.ids = None
@@ -156,7 +157,7 @@ class RedactionDialog(QDialog):
             process.closeWriteChannel()
 
         process.started.connect(send_request)
-        self.status.setText("Text wird geprüft …")
+        self.status.setText(tr("Text wird geprüft …"))
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.show()
@@ -172,38 +173,39 @@ class RedactionDialog(QDialog):
             except ValueError:
                 continue
             if "progress" in data:
-                log.info("Textblock wird geprüft · %d/%d", data["progress"], data["total"])
+                log.info(tr("Textblock wird geprüft · %d/%d"), data["progress"], data["total"])
                 self.progress.setValue(99 * (data["progress"] - 1) // data["total"])
-                self.status.setText(f"Prüfe Textblock {data['progress']} von {data['total']} …")
+                self.status.setText(tr("Prüfe Textblock {index} von {total} …",
+                                       index=data["progress"], total=data["total"]))
             elif "ids" in data:
                 self.ids = data["ids"]
                 self.skipped = data["skipped"]
             elif "error" in data:
-                log.error("Bereinigung meldet einen Fehler · Typ=%s · HTTP=%s",
-                          data.get("error_type", "unbekannt"), data.get("http_status") or "–")
+                log.error(tr("Bereinigung meldet einen Fehler · Typ=%s · HTTP=%s"),
+                          data.get("error_type", tr("unbekannt")), data.get("http_status") or "–")
                 self.error = data["error"]
 
     def completed(self, code, *_):
         if not self.process:
             return
-        log.info("Bereinigung beendet · Exit=%d", code)
+        log.info(tr("Bereinigung beendet · Exit=%d"), code)
         self.read_events()
         self.process.deleteLater()
         self.process = None
         if code:
-            self.status.setText(self.error or "Vorgang fehlgeschlagen. Prüfe Modellumgebung und Speicher.")
+            self.status.setText(self.error or tr("Vorgang fehlgeschlagen. Prüfe Modellumgebung und Speicher."))
         elif self.ids is not None:
             self.progress.setValue(100)
             self.table.blockSignals(True)
             for index in self.ids:
                 self.table.item(index - 1, 0).setCheckState(Qt.CheckState.Checked)
             self.table.blockSignals(False)
-            message = f"{len(self.ids)} Vorschläge. Bitte prüfe die Abschnitte vor dem Export."
+            message = tr("{count} Vorschläge. Bitte prüfe die Abschnitte vor dem Export.", count=len(self.ids))
             if self.skipped:
-                message += f" Für {self.skipped} Textblöcke fehlen auswertbare Vorschläge."
+                message += tr(" Für {count} Textblöcke fehlen auswertbare Vorschläge.", count=self.skipped)
             self.status.setText(message)
         else:
-            self.status.setText("Die Suche hat kein auswertbares Ergebnis geliefert.")
+            self.status.setText(tr("Die Suche hat kein auswertbares Ergebnis geliefert."))
         self.controls()
 
     def stop(self, *_):
@@ -217,7 +219,7 @@ class RedactionDialog(QDialog):
     def cancel_or_close(self):
         if self.process:
             self.stop()
-            self.status.setText("Vorgang abgebrochen.")
+            self.status.setText(tr("Vorgang abgebrochen."))
             self.controls()
         else:
             self.reject()

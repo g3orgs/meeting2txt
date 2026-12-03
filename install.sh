@@ -15,6 +15,16 @@ gui_python="$gui_env/bin/python"
 speech_python="$speech_env/bin/python"
 launcher="$HOME/.local/bin/meeting2txt"
 log_file="$data_dir/install.log"
+
+# Pre-4.0.19 updaters unpacked only a subset of the application files.
+if [[ -f $source_dir/cli_i18n.sh ]]; then
+    source "$source_dir/cli_i18n.sh"
+    load_cli_language "$source_dir"
+else
+    cli_text() { local template=$1; shift; printf "$template" "$@"; }
+fi
+cli_line() { cli_text "$@"; printf '\n'; }
+
 total_steps=8
 completed_steps=0
 busy_stage=0
@@ -27,10 +37,10 @@ else
 fi
 
 usage() {
-    printf '%s\n' "Aufruf: bash install.sh [--check | --dry-run | --version]" \
-        "  --check    installierte Version und Laufzeitumgebungen prüfen" \
-        "  --dry-run  geplante Schritte anzeigen" \
-        "  --version  Version dieses Installationspakets anzeigen"
+    cli_line 'Aufruf: bash install.sh [--check | --dry-run | --version]'
+    cli_line '  --check    installierte Version und Laufzeitumgebungen prüfen'
+    cli_line '  --dry-run  geplante Schritte anzeigen'
+    cli_line '  --version  Version dieses Installationspakets anzeigen'
 }
 
 case "${1:-}" in
@@ -43,12 +53,18 @@ case "${1:-}" in
 esac
 
 status() {
-    local kind=$1 message=$2
+    local kind=$1 label color
+    shift
     case "$kind" in
-        ok) printf '  %s●%s OK · %s\n' "$green" "$reset" "$message" ;;
-        fail) printf '  %s●%s FEHLER · %s\n' "$red" "$reset" "$message" >&2 ;;
-        note) printf '  %s●%s HINWEIS · %s\n' "$amber" "$reset" "$message" ;;
+        ok) label=OK; color=$green ;;
+        fail) label=$(cli_text 'FEHLER'); color=$red ;;
+        note) label=$(cli_text 'HINWEIS'); color=$amber ;;
     esac
+    if [[ $kind == fail ]]; then
+        printf '  %s●%s %s · %s\n' "$color" "$reset" "$label" "$(cli_text "$@")" >&2
+    else
+        printf '  %s●%s %s · %s\n' "$color" "$reset" "$label" "$(cli_text "$@")"
+    fi
 }
 
 read_app_version() {
@@ -67,17 +83,18 @@ stage_done() {
 
 stage_failed() {
     local retry_path=$source_dir/install.sh
-    printf '%s[%d/%d]%s %s●%s FEHLER · %s\n' "$cyan" "$((completed_steps + 1))" "$total_steps" "$reset" "$red" "$reset" "$1" >&2
-    printf 'FEHLER · %s fehlgeschlagen.\n' "$1" >> "$log_file"
+    printf '%s[%d/%d]%s %s●%s %s · %s\n' "$cyan" "$((completed_steps + 1))" "$total_steps" "$reset" "$red" "$reset" "$(cli_text 'FEHLER')" "$1" >&2
+    cli_line 'FEHLER · %s fehlgeschlagen.' "$1" >> "$log_file"
     if ((busy_stage)) && [[ -s $log_file ]]; then
-        printf '  Letzte Meldungen aus %s:\n' "$log_file" >&2
+        cli_line '  Letzte Meldungen aus %s:' "$log_file" >&2
         tail -n 25 "$log_file" >&2
     fi
-    printf '  Erneuter Versuch: bash %q\n' "$retry_path" >&2
+    cli_line '  Erneuter Versuch: bash %q' "$retry_path" >&2
 }
 
 run_stage() {
-    local title=$1 result
+    local title result
+    title=$(cli_text "$1")
     busy_stage=0
     shift
     printf '\n[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$title" >> "$log_file"
@@ -91,7 +108,8 @@ run_stage() {
 }
 
 run_busy_stage() {
-    local title=$1 result
+    local title result
+    title=$(cli_text "$1")
     busy_stage=1
     shift
     printf '\n[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$title" >> "$log_file"
@@ -110,7 +128,7 @@ system_tools() {
         command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
     done
     if ((${#missing[@]})); then
-        printf 'Fehlende Systemprogramme: %s\n' "${missing[*]}"
+        cli_line 'Fehlende Systemprogramme: %s' "${missing[*]}"
         return 1
     fi
 }
@@ -128,14 +146,14 @@ install_system_packages() {
         packages=(python ffmpeg libpulse)
         sudo pacman -S --needed --noconfirm "${packages[@]}" || return
     else
-        echo "Bitte python3, venv, ffmpeg, ffplay, ffprobe und pactl mit dem Paketmanager installieren." >&2
+        cli_line 'Bitte python3, venv, ffmpeg, ffplay, ffprobe und pactl mit dem Paketmanager installieren.' >&2
         return 1
     fi
 }
 
 ensure_system() {
     if ! system_tools; then
-        status note "Fehlende Systempakete werden installiert. Dafür kann sudo fragen."
+        status note 'Fehlende Systempakete werden installiert. Dafür kann sudo fragen.'
         install_system_packages || return
         system_tools || return
     fi
@@ -144,23 +162,23 @@ ensure_system() {
 check_ffmpeg() {
     local encoder encoders devices
     if ! encoders=$(ffmpeg -hide_banner -encoders 2>&1); then
-        echo "FFmpeg konnte die Encoder nicht auflisten: $encoders" >&2
+        cli_line 'FFmpeg konnte die Encoder nicht auflisten: %s' "$encoders" >&2
         return 1
     fi
     for encoder in libopus flac libmp3lame libvorbis; do
         if ! grep -Eq "^[[:space:]]*A[^[:space:]]*[[:space:]]+$encoder([[:space:]]|$)" \
             <<< "$encoders"; then
-            echo "FFmpeg benötigt den Encoder $encoder." >&2
+            cli_line 'FFmpeg benötigt den Encoder %s.' "$encoder" >&2
             return 1
         fi
     done
     if ! devices=$(ffmpeg -hide_banner -devices 2>&1); then
-        echo "FFmpeg konnte die Eingabegeräte nicht auflisten: $devices" >&2
+        cli_line 'FFmpeg konnte die Eingabegeräte nicht auflisten: %s' "$devices" >&2
         return 1
     fi
     if ! grep -Eq '^[[:space:]]*DE[[:space:]]+pulse([[:space:]]|$)' \
         <<< "$devices"; then
-        echo "FFmpeg benötigt PulseAudio-Eingabe (libpulse)." >&2
+        cli_line 'FFmpeg benötigt PulseAudio-Eingabe (libpulse).' >&2
         return 1
     fi
 }
@@ -170,8 +188,8 @@ repair_ffmpeg() {
     if issue=$(check_ffmpeg 2>&1); then
         return 0
     fi
-    status note "$issue"
-    status note "Das passende FFmpeg-Paket wird nachinstalliert. Dafür kann sudo fragen."
+    status note '%s' "$issue"
+    status note 'Das passende FFmpeg-Paket wird nachinstalliert. Dafür kann sudo fragen.'
     if command -v apt-get >/dev/null 2>&1; then
         sudo apt-get update || return
         sudo apt-get install -y ffmpeg libavcodec-extra || return
@@ -180,11 +198,11 @@ repair_ffmpeg() {
     elif command -v pacman >/dev/null 2>&1; then
         sudo pacman -S --noconfirm ffmpeg libpulse || return
     else
-        echo "Für diese Distribution ist keine automatische FFmpeg-Reparatur bekannt." >&2
+        cli_line 'Für diese Distribution ist keine automatische FFmpeg-Reparatur bekannt.' >&2
         return 1
     fi
     if ! check_ffmpeg; then
-        echo "Das FFmpeg-Paket dieser Distribution enthält weiterhin nicht alle benötigten Funktionen." >&2
+        cli_line 'Das FFmpeg-Paket dieser Distribution enthält weiterhin nicht alle benötigten Funktionen.' >&2
         return 1
     fi
 }
@@ -204,26 +222,26 @@ python_command() {
             fi
         fi
     done
-    echo "Kein geeignetes Python gefunden (benötigt: 3.10 bis 3.13)." >&2
-    echo "Gefundene Interpreter im PATH:" >&2
+    cli_line 'Kein geeignetes Python gefunden (benötigt: 3.10 bis 3.13).' >&2
+    cli_line 'Gefundene Interpreter im PATH:' >&2
     for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
         if path=$(command -v "$candidate" 2>/dev/null); then
             found=1
-            version=$("$path" --version 2>&1) || version="Start fehlgeschlagen: $version"
+            version=$("$path" --version 2>&1) || version=$(cli_text 'Start fehlgeschlagen: %s' "$version")
             printf '  %-12s %s · %s\n' "$candidate" "$path" "$version" >&2
         fi
     done
-    ((found)) || echo "  Kein python3-Befehl gefunden." >&2
+    ((found)) || cli_line '  Kein python3-Befehl gefunden.' >&2
     if [[ -r /etc/os-release ]]; then
-        ( . /etc/os-release; printf 'Distribution: %s %s\n' "${ID:-unbekannt}" "${VERSION_ID:-}" ) >&2
+        ( . /etc/os-release; printf 'Distribution: %s %s\n' "${ID:-$(cli_text 'unbekannt')}" "${VERSION_ID:-}" ) >&2
     fi
-    echo "Zur Prüfung auf dieser VM: command -v python3; python3 --version; cat /etc/os-release" >&2
+    cli_line 'Zur Prüfung auf dieser VM: command -v python3; python3 --version; cat /etc/os-release' >&2
     return 1
 }
 
 install_managed_python() {
     local uv="$data_dir/uv-bin/uv" installer
-    status note "Python 3.12 wird im Benutzerverzeichnis installiert; das System-Python bleibt unverändert."
+    status note 'Python 3.12 wird im Benutzerverzeichnis installiert; das System-Python bleibt unverändert.'
     mkdir -p "$data_dir/uv-bin" "$data_dir/python" "$data_dir/python-bin" || return
     if [[ ! -x $uv ]]; then
         installer=$(mktemp) || return
@@ -232,7 +250,7 @@ install_managed_python() {
         elif command -v wget >/dev/null 2>&1; then
             wget -q --tries=3 -O "$installer" https://astral.sh/uv/0.13.10/install.sh || { rm -f "$installer"; return 1; }
         else
-            echo "Für die automatische Python-Installation wird curl oder wget benötigt." >&2
+            cli_line 'Für die automatische Python-Installation wird curl oder wget benötigt.' >&2
             return 1
         fi
         if ! UV_UNMANAGED_INSTALL="$data_dir/uv-bin" sh "$installer"; then
@@ -244,7 +262,7 @@ install_managed_python() {
     UV_PYTHON_INSTALL_DIR="$data_dir/python" UV_PYTHON_BIN_DIR="$data_dir/python-bin" \
         "$uv" python install 3.12 || return
     python=$(python_command 2>/dev/null) || {
-        echo "Das verwaltete Python 3.12 wurde nicht gefunden." >&2
+        cli_line 'Das verwaltete Python 3.12 wurde nicht gefunden.' >&2
         return 1
     }
 }
@@ -254,7 +272,7 @@ ensure_python() {
     if python=$(python_command 2>/dev/null); then
         return 0
     fi
-    status note "Ein passendes Python wird über den Paketmanager gesucht. Dafür kann sudo fragen."
+    status note 'Ein passendes Python wird über den Paketmanager gesucht. Dafür kann sudo fragen.'
     if command -v apt-get >/dev/null 2>&1 && command -v apt-cache >/dev/null 2>&1; then
         sudo apt-get update || return
         for candidate in python3.12 python3.13 python3.11 python3.10; do
@@ -279,38 +297,60 @@ ensure_python() {
     fi
     if install_managed_python; then return 0; fi
     printf '%s\n' "$diagnostic" >&2
-    echo "Auch die automatische Installation von Python 3.12 ist fehlgeschlagen." >&2
+    cli_line 'Auch die automatische Installation von Python 3.12 ist fehlgeschlagen.' >&2
     return 1
 }
 
 verify_prerequisites() {
     repair_ffmpeg || return
     ensure_python || return
-    status ok "Python: $($python --version)"
+    status ok 'Python: %s' "$("$python" --version)"
 }
 
 prepare_app() {
-    local name url
+    local resources=$source_dir archive url name
     stage_dir=$(mktemp -d "$data_dir/.update-XXXXXXXX") || return
     staged_app="$stage_dir/app"
     mkdir -- "$staged_app" || return
-    cp "$source_dir"/*.py "$source_dir"/*.svg "$source_dir/requirements.txt" \
-       "$source_dir/ANLEITUNG.md" "$source_dir/start.sh" "$source_dir/install.sh" \
-       "$source_dir/uninstall.sh" "$staged_app/" || return
-    for name in LICENSE THIRD_PARTY_NOTICES.md; do
-        if [[ -s $source_dir/$name ]]; then
-            cp -- "$source_dir/$name" "$staged_app/$name" || return
+    # Older updaters extracted only top-level program files and the German manual.
+    # Recover the missing resources together from this exact version's release.
+    if [[ ! -s $resources/locales/en/language.json ]]; then
+        resources="$stage_dir/resources"
+        archive="$stage_dir/resources.tar.gz"
+        url="https://github.com/g3orgs/meeting2txt/releases/download/v$app_version/meeting2txt-$app_version.tar.gz"
+        status note 'Ergänze Programmressourcen aus dem GitHub-Release v%s.' "$app_version"
+        if command -v curl >/dev/null 2>&1; then
+            curl -fLSs --max-time 60 "$url" -o "$archive" || return
         else
-            # Updaters before 4.0.1 did not extract these files.
-            status note "Ergänze $name aus dem GitHub-Release v$app_version."
-            url="https://raw.githubusercontent.com/g3orgs/meeting2txt/v$app_version/$name"
-            if command -v curl >/dev/null 2>&1; then
-                curl -fLSs --max-time 30 "$url" -o "$staged_app/$name" || return
-            else
-                wget -q --timeout=30 -O "$staged_app/$name" "$url" || return
-            fi
-            [[ -s $staged_app/$name ]] || return 1
+            wget -q --timeout=60 -O "$archive" "$url" || return
         fi
+        mkdir -- "$resources" || return
+        (cd -- "$source_dir" && "$python" - "$archive" "$resources" "$app_version" <<'PY_RESOURCES'
+from pathlib import Path
+import sys
+from app_update import extract_app
+
+archive, destination, version = sys.argv[1:]
+with Path(archive).open("rb") as stream:
+    payload = stream.read(16_000_001)
+if len(payload) > 16_000_000:
+    sys.exit(1)
+extract_app(payload, Path(destination), f"meeting2txt-{version}")
+PY_RESOURCES
+        ) || return
+        [[ $(read_app_version "$resources") == "$app_version" ]] || return 1
+        source "$resources/cli_i18n.sh" || return
+        load_cli_language "$resources" || return
+    fi
+    cp -- "$source_dir"/*.py "$source_dir"/*.svg "$source_dir/requirements.txt" \
+       "$source_dir/start.sh" "$source_dir/install.sh" "$source_dir/uninstall.sh" "$staged_app/" || return
+    cp -- "$resources"/{cli_i18n.sh,LICENSE,THIRD_PARTY_NOTICES.md,README.md,ANLEITUNG.md} \
+       "$resources"/MANUAL.*.md "$staged_app/" || return
+    mkdir -- "$staged_app/docs" || return
+    cp -- "$resources/docs/"{hauptfenster,main-window-en}.png "$staged_app/docs/" || return
+    cp -R -- "$resources/locales" "$staged_app/" || return
+    for name in MANUAL.en.md locales/en/language.json locales/en/installer.tsv; do
+        [[ -s $staged_app/$name ]] || return 1
     done
     chmod +x "$staged_app/start.sh" "$staged_app/install.sh" "$staged_app/uninstall.sh"
 }
@@ -320,7 +360,7 @@ cleanup_installation() {
         if [[ -e $stage_dir/previous || -L $stage_dir/previous ]] &&
            [[ ! -e $app_dir && ! -L $app_dir ]]; then
             if ! mv -T -- "$stage_dir/previous" "$app_dir"; then
-                status fail "Vorherige Programmdateien liegen unter $stage_dir/previous."
+                status fail 'Vorherige Programmdateien liegen unter %s.' "$stage_dir/previous"
                 return
             fi
         fi
@@ -333,7 +373,7 @@ create_environments() {
     for environment in "$gui_env" "$speech_env"; do
         config="$environment/pyvenv.cfg"
         if [[ -f $config ]] && grep -iqE '^include-system-site-packages[[:space:]]*=[[:space:]]*true[[:space:]]*$' "$config"; then
-            status note "Globale Python-Pakete werden für $environment ausgeblendet."
+            status note 'Globale Python-Pakete werden für %s ausgeblendet.' "$environment"
             sed -i -E 's/^include-system-site-packages[[:space:]]*=[[:space:]]*true[[:space:]]*$/include-system-site-packages = false/I' "$config" || return
         fi
     done
@@ -349,7 +389,7 @@ create_environments() {
     fi
     if [[ ! -x $gui_python ]]; then
         if ! "$python" -m venv "$gui_env"; then
-            status note "Python-venv fehlt; Systempakete werden ergänzt."
+            status note 'Python-venv fehlt; Systempakete werden ergänzt.'
             install_system_packages || return
             "$python" -m venv "$gui_env" || return
         fi
@@ -361,7 +401,7 @@ create_environments() {
 
 gui_check() {
     if [[ ! -x $gui_python ]]; then
-        echo "GUI-Umgebung fehlt: $gui_python"
+        cli_line 'GUI-Umgebung fehlt: %s' "$gui_python"
         return 1
     fi
     "$gui_python" -c 'import PySide6.QtWidgets'
@@ -370,11 +410,11 @@ gui_check() {
 speech_check() {
     local program_dir=${1:-$app_dir}
     if [[ ! -x $speech_python ]]; then
-        echo "WhisperX-Umgebung fehlt: $speech_python"
+        cli_line 'WhisperX-Umgebung fehlt: %s' "$speech_python"
         return 1
     fi
     if [[ ! -f $program_dir/prepare_models.py ]]; then
-        echo "Modellprüfung fehlt: $program_dir/prepare_models.py"
+        cli_line 'Modellprüfung fehlt: %s' "$program_dir/prepare_models.py"
         return 1
     fi
     "$speech_python" "$program_dir/prepare_models.py" --runtime-check
@@ -389,22 +429,23 @@ check_item() {
             printf '    %s\n' "$result"
         fi
     else
-        status fail "$title: ${result:-fehlt}"
+        status fail '%s: %s' "$(cli_text "$title")" "${result:-$(cli_text 'fehlt')}"
         return 1
     fi
 }
 
 check_installation() {
-    local program_dir=${1:-$app_dir} errors=0 installed_version version_label="Installierte Version"
-    [[ $program_dir != "$app_dir" ]] && version_label="Vorbereitete Version"
+    local program_dir=${1:-$app_dir} errors=0 installed_version version_label
+    version_label=$(cli_text 'Installierte Version')
+    [[ $program_dir != "$app_dir" ]] && version_label=$(cli_text 'Vorbereitete Version')
     if ! installed_version=$(read_app_version "$program_dir"); then
-        status fail "$version_label nicht lesbar. Paketversion: $app_version."
+        status fail '%s nicht lesbar. Paketversion: %s.' "$version_label" "$app_version"
         errors=$((errors + 1))
     elif [[ $installed_version != "$app_version" ]]; then
-        status fail "$version_label: $installed_version. Paketversion: $app_version."
+        status fail '%s: %s. Paketversion: %s.' "$version_label" "$installed_version" "$app_version"
         errors=$((errors + 1))
     else
-        status ok "$version_label: $installed_version"
+        status ok '%s: %s' "$version_label" "$installed_version"
     fi
     check_item "Systemprogramme" system_tools || errors=$((errors + 1))
     check_item "FFmpeg-Formate und PulseAudio-Eingabe" check_ffmpeg || errors=$((errors + 1))
@@ -413,16 +454,16 @@ check_installation() {
     check_item "WhisperX-Laufzeitumgebung" speech_check "$program_dir" || errors=$((errors + 1))
     if [[ $program_dir == "$app_dir" ]]; then
         if [[ -L $launcher && $(readlink -- "$launcher") == "$app_dir/start.sh" ]]; then
-            status ok "Startbefehl $launcher"
+            status ok 'Startbefehl %s' "$launcher"
         else
-            status fail "Startbefehl fehlt: $launcher"
+            status fail 'Startbefehl fehlt: %s' "$launcher"
             errors=$((errors + 1))
         fi
     fi
     if pactl info >/dev/null 2>&1; then
-        status ok "Audiositzung erreichbar"
+        status ok 'Audiositzung erreichbar'
     else
-        status note "Audiositzung derzeit nicht erreichbar; nach der Anmeldung prüfen."
+        status note 'Audiositzung derzeit nicht erreichbar; nach der Anmeldung prüfen.'
     fi
     ((errors == 0))
 }
@@ -446,11 +487,11 @@ register_desktop_entry() {
 
 finish_installation() {
     if [[ -e $launcher && ! -L $launcher ]]; then
-        echo "Startdatei $launcher existiert bereits; sie wird nicht überschrieben." >&2
+        cli_line 'Startdatei %s existiert bereits; sie wird nicht überschrieben.' "$launcher" >&2
         return 1
     fi
     if [[ -L $launcher && $(readlink -- "$launcher") != "$app_dir/start.sh" ]]; then
-        echo "Startlink $launcher gehört zu einem anderen Programm." >&2
+        cli_line 'Startlink %s gehört zu einem anderen Programm.' "$launcher" >&2
         return 1
     fi
     check_installation "$staged_app" || return
@@ -463,13 +504,13 @@ finish_installation() {
     fi
     mv -T -- "$staged_app" "$app_dir" || return
     if ! register_desktop_entry; then
-        status note "Desktop-Menüeintrag konnte nicht angelegt werden."
+        status note 'Desktop-Menüeintrag konnte nicht angelegt werden.'
     fi
-    status ok "Installierte Version: $app_version"
+    status ok 'Installierte Version: %s' "$app_version"
 }
 
 if ! app_version=$(read_app_version "$source_dir"); then
-    status fail "Paketversion fehlt oder ist ungültig. Bitte das vollständige Projektarchiv entpacken."
+    status fail 'Paketversion fehlt oder ist ungültig. Bitte das vollständige Projektarchiv entpacken.'
     exit 1
 fi
 
@@ -478,11 +519,11 @@ if [[ $mode == version ]]; then
     exit 0
 fi
 
-printf '\n%smeeting2txt %s · Einrichtung%s\n' "$cyan" "$app_version" "$reset"
-printf 'Ziel: %s\n' "$data_dir"
+cli_line '\n%smeeting2txt %s · Einrichtung%s' "$cyan" "$app_version" "$reset"
+cli_line 'Ziel: %s' "$data_dir"
 
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
-    status fail "Dieser Installer unterstützt zunächst Linux auf x86_64."
+    status fail 'Dieser Installer unterstützt zunächst Linux auf x86_64.'
     exit 1
 fi
 
@@ -497,34 +538,34 @@ if [[ $mode == dry_run ]]; then
         "PySide6 installieren" "PyTorch CPU installieren" \
         "WhisperX installieren" "Start und Diagnose"; do
         local_step=$((local_step + 1))
-        printf '  [%d/%d] %s\n' "$local_step" "$total_steps" "$title"
+        printf '  [%d/%d] %s\n' "$local_step" "$total_steps" "$(cli_text "$title")"
     done
-    status note "Sprechererkennung ist optional; kein Token wird abgefragt."
+    status note 'Sprechererkennung ist optional; kein Token wird abgefragt.'
     exit
 fi
 
 if [[ $EUID -eq 0 ]]; then
-    status fail "Bitte als normaler Benutzer starten; nur Systempakete benötigen sudo."
+    status fail 'Bitte als normaler Benutzer starten; nur Systempakete benötigen sudo.'
     exit 1
 fi
 if [[ ! -f $source_dir/meeting2txt.py || ! -f $source_dir/prepare_models.py ]]; then
-    status fail "install.sh muss aus dem vollständigen Projektarchiv gestartet werden."
+    status fail 'install.sh muss aus dem vollständigen Projektarchiv gestartet werden.'
     exit 1
 fi
 
 mkdir -p "$data_dir"
 exec 9>"$data_dir/install.lock"
 if ! flock -n 9; then
-    status fail "Eine Einrichtung läuft bereits."
+    status fail 'Eine Einrichtung läuft bereits.'
     exit 1
 fi
 stage_dir=
 trap cleanup_installation EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-printf '\n[%s] meeting2txt %s · Installation gestartet; Quelle: %s\n' \
+cli_line '\n[%s] meeting2txt %s · Installation gestartet; Quelle: %s' \
     "$(date '+%Y-%m-%d %H:%M:%S')" "$app_version" "$source_dir" >> "$log_file"
-printf 'Ausführliche Meldungen: %s\n' "$log_file"
+cli_line 'Ausführliche Meldungen: %s' "$log_file"
 run_stage "Systemprogramme prüfen" ensure_system
 run_stage "Audio und Python prüfen" verify_prerequisites
 run_stage "Programmdateien vorbereiten" prepare_app
@@ -536,5 +577,5 @@ run_busy_stage "PyTorch CPU installieren" "$speech_python" -m pip install \
 run_busy_stage "WhisperX installieren" "$speech_python" -m pip install \
     whisperx==3.8.6 transformers==4.57.6 tokenizers==0.22.1
 run_stage "Start und Diagnose" finish_installation
-printf '\n%sFertig. meeting2txt %s.%s Start: %s\n' "$green" "$app_version" "$reset" "$launcher"
-status note "Beim ersten Start können die Basismodelle heruntergeladen werden."
+cli_line '\n%sFertig. meeting2txt %s.%s Start: %s' "$green" "$app_version" "$reset" "$launcher"
+status note 'Beim ersten Start können die Basismodelle heruntergeladen werden.'

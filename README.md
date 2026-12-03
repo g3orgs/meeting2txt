@@ -1,14 +1,57 @@
 # 🎙️ meeting2txt
 
+[English](#english) · [Deutsch](#deutsch)
+
+## English
+
+**Record a meeting on your Linux computer, then read its German transcript.**
+
+**Current version: 4.0.19**
+
+Choose your microphone and the audio output used for the call. meeting2txt records them as separate tracks and produces a timestamped transcript. You can also open an existing audio file.
+
+![meeting2txt main window in English showing sample recordings](docs/main-window-en.png)
+
+### What you can do
+
+| | Feature |
+|---|---|
+| 🎧 | **Record one or both sides of a call.** The transcript identifies your microphone and the audio coming from the call. |
+| 🎚️ | **Check the sound before recording.** Watch both level meters or play back each track of a five-second test. |
+| 🔒 | **Transcribe offline.** Once you have downloaded the base models, German speech recognition runs on your CPU without an account. |
+| 🌐 | **Transcribe via an API.** Switch between local WhisperX, OpenAI and your own compatible server in the transcription settings. |
+| 📝 | **Work with the transcript.** Use a prompt to draft minutes or a list of tasks, or review private passages before export. Choose a local model, OpenAI or your own server. |
+| 👥 | **Identify speakers.** An optional model distinguishes voices on the call. You can then assign a name to each speaker. |
+| 🗂️ | **Find a recording.** Meetings are organised by date and title. Each recording and its transcript share a folder. |
+| 📤 | **Export the result.** Save plain text, SRT or WebVTT subtitles, or Audacity labels. |
+| ▶️ | **Listen and follow along.** Play the microphone track, the call audio or both. The transcript highlights the current segment. |
+
+### Get started
+
+Allow at least **6 GB of free space** for a basic offline installation. The app, Python environments and base models took about **4.3 GB** on the test system. Installation needs additional temporary space. The optional local text-processing model takes another **3.1 GB**. Recordings take additional space. The model settings show actual disk usage.
+
+1. Download `meeting2txt-<version>.tar.gz` under **Assets** on the [GitHub Releases page](https://github.com/g3orgs/meeting2txt/releases/latest).
+2. Extract the archive and run `bash install.sh` in the extracted folder. The installer supports **x86-64 Linux**.
+3. Start the app with `~/.local/bin/meeting2txt`. To switch from German, open **⚙ → Sprache**, select **English** and click **Speichern**.
+4. For offline transcription, download the base models (about **870 MB**) when prompted on first launch or later in **Settings → Models**. The optional speaker-identification model requires a Hugging Face account and a read token for its download.
+
+The interface and the built-in help are available in English and German. Speech recognition uses the German audio profile in either interface language. See the [English user guide](MANUAL.en.md).
+
+### Licences
+
+The application code is licensed under Apache 2.0. The German VoxPopuli timestamp model used for local transcription is licensed for non-commercial use under CC BY-NC 4.0. You can also read the notices under **Settings → Version**. [Application licence](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md#english)
+
+## Deutsch
+
 **Meetings aufnehmen und als Text lesen. Lokal auf deinem Linux-Rechner.**
 
-**Aktuelle Version: 4.0.18**
+**Aktuelle Version: 4.0.19**
 
 Du willst nach einem Teams-Call schnell nachsehen, was besprochen wurde? Mit **meeting2txt** nimmst du dein Mikrofon und den Gesprächston auf. Aus der Aufnahme macht die App ein deutsches Transkript mit Zeitstempeln. Du kannst auch eine vorhandene Audiodatei öffnen und direkt transkribieren.
 
 ![Hauptfenster von meeting2txt mit Beispielaufnahmen im dunklen Design](docs/hauptfenster.png)
 
-## Was du damit machen kannst
+### Was du damit machen kannst
 
 | | Funktion |
 |---|---|
@@ -22,7 +65,7 @@ Du willst nach einem Teams-Call schnell nachsehen, was besprochen wurde? Mit **m
 | 📤 | **Ergebnisse weiterverwenden.** Exportiere das Transkript als Text, als Untertitel in SRT oder WebVTT oder als Textmarken für Audacity. |
 | ▶️ | **Anhören / Transkribieren.** Im Transkriptfenster kannst du Mikrofon und Gesprächston einzeln oder zusammen abspielen. Der Text folgt der Wiedergabe und hebt die aktuelle Zeile hervor. |
 
-## 🚀 Ausprobieren
+### 🚀 Ausprobieren
 
 **Festplatte:** Plane für die Grundinstallation mit Offline-Transkription mindestens **6 GB freien Speicher** ein. App, Python-Umgebungen und Basismodelle belegen auf dem Testsystem zusammen rund **4,3 GB**. Der Installer braucht beim Download und Entpacken zusätzlichen Platz. Das optionale Bereinigungsmodell benötigt weitere **3,1 GB**, eigene Aufnahmen kommen hinzu. Unter **Einstellungen → Modelle** siehst du die lokale Belegung des Modellcaches.
 
@@ -34,12 +77,14 @@ Beim ersten Start kannst du die Basismodelle herunterladen. Dafür brauchst du I
 
 **Verfügbar für Linux auf x86‑64.**
 
+Die Oberfläche und die Hilfe lassen sich unter **Einstellungen → Sprache** auf Deutsch oder Englisch stellen. Die Spracherkennung verarbeitet in beiden Fällen deutsche Aufnahmen.
+
 Mehr zu Einrichtung und Bedienung steht in der [ausführlichen Anleitung](ANLEITUNG.md).
 
-## Lizenzen
+### Lizenzen
 
 Der eigene App-Code steht unter [Apache 2.0](LICENSE). Das deutsche
 Zeitstempelmodell **VoxPopuli** in der Basistranskription steht unter
 **CC BY-NC 4.0** und ist für nicht kommerzielle Nutzung lizenziert.
-Weitere Angaben stehen unter [Lizenzen der Drittkomponenten](THIRD_PARTY_NOTICES.md)
+Weitere Angaben stehen unter [Lizenzen der Drittkomponenten](THIRD_PARTY_NOTICES.md#deutsch)
 und in der App unter **Einstellungen → Version → Lizenzen**.

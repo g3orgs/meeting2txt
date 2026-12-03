@@ -3,9 +3,10 @@ import json
 import re
 from pathlib import Path
 
+from i18n import WorkerMessage, tr
 from transcripts import _atomic_write, directory_lock, render_result
 
-VERSION = "4.0.18"
+VERSION = "4.0.19"
 SPEAKER_LABEL = re.compile(r"Sprecher [1-9][0-9]*\Z")
 
 
@@ -38,9 +39,9 @@ def load_assignments(files):
     except FileNotFoundError:
         return {}
     except json.JSONDecodeError as error:
-        raise ValueError(f"Die Sprecherdatei {path.name} ist beschädigt.") from error
+        raise ValueError(WorkerMessage("Die Sprecherdatei {file} ist beschädigt.", file=path.name)) from error
     if not isinstance(mapping, dict):
-        raise ValueError("Ungültige Sprecherzuordnung.")
+        raise ValueError(WorkerMessage("Ungültige Sprecherzuordnung."))
     return {key: value for key, value in mapping.items()
             if SPEAKER_LABEL.fullmatch(key) and isinstance(value, str) and value.strip()}
 
@@ -54,9 +55,25 @@ def save_assignments(files, mapping):
                       overwrite=path.exists())
 
 
-def apply_names(segments, mapping):
-    return [{**segment, "speaker": mapping.get(segment["speaker"], segment["speaker"])}
-            for segment in segments]
+def display_speaker(speaker):
+    """Translate built-in labels without changing speaker IDs or personal names."""
+    if SPEAKER_LABEL.fullmatch(speaker):
+        return tr("Sprecher {number}", number=speaker.split()[1])
+    if speaker in ("Ich", "Gespräch"):
+        return tr(speaker)
+    return speaker
+
+
+def apply_names(segments, mapping, *, localize=False):
+    result = []
+    for segment in segments:
+        speaker = segment["speaker"]
+        if speaker in mapping:
+            speaker = mapping[speaker]
+        elif localize:
+            speaker = display_speaker(speaker)
+        result.append({**segment, "speaker": speaker})
+    return result
 
 
 def refresh_speaker_exports(files, segments):

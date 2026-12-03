@@ -9,6 +9,17 @@ hf_hub="${HF_HUB_CACHE:-${HF_HOME:-$cache_home/huggingface}/hub}"
 torch_home="${TORCH_HOME:-$cache_home/torch}"
 launcher="$HOME/.local/bin/meeting2txt"
 launcher_target="$data_dir/app/start.sh"
+source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+
+# Pre-4.0.19 updaters unpacked only a subset of the application files.
+if [[ -f $source_dir/cli_i18n.sh ]]; then
+    source "$source_dir/cli_i18n.sh"
+    load_cli_language "$source_dir"
+else
+    cli_text() { local template=$1; shift; printf "$template" "$@"; }
+fi
+cli_line() { cli_text "$@"; printf '\n'; }
+
 keep_models=0
 confirmed=0
 dry_run=0
@@ -24,10 +35,10 @@ configured_hf_hub() {
 }
 
 usage() {
-    printf '%s\n' "Aufruf: bash uninstall.sh [--dry-run] [--keep-models] [--yes]" \
-        "  --dry-run      nur anzeigen, was gelöscht würde" \
-        "  --keep-models  gemeinsam genutzte Modellcaches behalten" \
-        "  --yes          Bestätigungsfrage überspringen"
+    cli_line 'Aufruf: bash uninstall.sh [--dry-run] [--keep-models] [--yes]'
+    cli_line '  --dry-run      nur anzeigen, was gelöscht würde'
+    cli_line '  --keep-models  gemeinsam genutzte Modellcaches behalten'
+    cli_line '  --yes          Bestätigungsfrage überspringen'
 }
 
 for option in "$@"; do
@@ -69,48 +80,49 @@ if (( ! keep_models )); then
     fi
 fi
 
-printf '\n%smeeting2txt · Deinstallation%s\n' "$amber" "$reset"
+cli_line '\n%smeeting2txt · Deinstallation%s' "$amber" "$reset"
 for index in "${!targets[@]}"; do
     if [[ -e ${targets[index]} || -L ${targets[index]} ]]; then
-        printf '  ● %s: %s\n' "${labels[index]}" "${targets[index]}"
+        printf '  ● %s: %s\n' "$(cli_text "${labels[index]}")" "${targets[index]}"
     fi
 done
 if [[ -L $launcher && $(readlink -- "$launcher") == "$launcher_target" ]]; then
-    printf '  ● Startlink: %s\n' "$launcher"
+    cli_line '  ● Startlink: %s' "$launcher"
 fi
-printf '  %s● Projektordner mit Aufnahmen und Transkripten werden nicht gelöscht.%s\n' \
+cli_line '  %s● Projektordner mit Aufnahmen und Transkripten werden nicht gelöscht.%s' \
     "$amber" "$reset"
 if (( ! keep_models )); then
-    printf '  %s● Modellcaches können auch von anderen Programmen genutzt werden.%s\n' \
+    cli_line '  %s● Modellcaches können auch von anderen Programmen genutzt werden.%s' \
         "$amber" "$reset"
 fi
 
 if (( dry_run )); then
-    printf 'Vorschau abgeschlossen; es wurde nichts gelöscht.\n'
+    cli_line 'Vorschau abgeschlossen; es wurde nichts gelöscht.'
     exit 0
 fi
 if (( ! confirmed )); then
     if [[ ! -t 0 ]]; then
-        echo "Ohne Terminal bitte --yes angeben oder --dry-run verwenden." >&2
+        cli_line 'Ohne Terminal bitte --yes angeben oder --dry-run verwenden.' >&2
         exit 2
     fi
-    read -r -p 'Zum Löschen DEINSTALLIEREN eingeben: ' answer
-    if [[ $answer != DEINSTALLIEREN ]]; then
-        echo "Abgebrochen."
+    confirm_word=$(cli_text 'DEINSTALLIEREN')
+    read -r -p "$(cli_text 'Zum Löschen %s eingeben:' "$confirm_word") " answer
+    if [[ $answer != "$confirm_word" ]]; then
+        cli_line 'Abgebrochen.'
         exit 1
     fi
 fi
 
 if [[ -L $launcher && $(readlink -- "$launcher") == "$launcher_target" ]]; then
     rm -- "$launcher"
-    printf '  %s●%s Startlink entfernt.\n' "$green" "$reset"
+    cli_line '  %s●%s Startlink entfernt.' "$green" "$reset"
 fi
 for index in "${!targets[@]}"; do
     target=${targets[index]}
     if [[ -e $target || -L $target ]]; then
         rm -rf -- "$target"
-        printf '  %s●%s %s entfernt.\n' "$green" "$reset" "${labels[index]}"
+        cli_line '  %s●%s %s entfernt.' "$green" "$reset" "$(cli_text "${labels[index]}")"
     fi
 done
 rmdir -- "$config_dir" 2>/dev/null || true
-printf '%sDeinstallation abgeschlossen.%s\n' "$green" "$reset"
+cli_line '%sDeinstallation abgeschlossen.%s' "$green" "$reset"

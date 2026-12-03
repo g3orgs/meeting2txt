@@ -9,6 +9,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from i18n import WorkerMessage
+
+
 OPENAI_URL = "https://api.openai.com/v1"
 OPENAI_MODEL = "whisper-1"
 DEFAULT_SERVER_MODEL = "openai/whisper-large-v3-turbo"
@@ -20,7 +23,7 @@ def endpoint(base_url):
     parts = urlsplit(base_url)
     if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
             or parts.query or parts.fragment or any(char.isspace() for char in base_url)):
-        raise ValueError("Eine HTTP(S)-Serveradresse ohne Zugangsdaten angeben.")
+        raise ValueError(WorkerMessage("Eine HTTP(S)-Serveradresse ohne Zugangsdaten angeben."))
     return base_url.rstrip("/") + "/audio/transcriptions"
 
 
@@ -43,20 +46,26 @@ def request_segments(url, model, key, audio, duration):
     headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
     if key:
         if urlsplit(url).scheme != "https":
-            raise ValueError("Für einen API-Schlüssel ist eine HTTPS-Serveradresse erforderlich.")
+            raise ValueError(WorkerMessage("Für einen API-Schlüssel ist eine HTTPS-Serveradresse erforderlich."))
         headers["Authorization"] = f"Bearer {key}"
     try:
         with build_opener(NoRedirect()).open(Request(url, data=body, headers=headers), timeout=300) as response:
             result = json.load(response)
     except HTTPError as error:
-        hints = {401: "API-Schlüssel prüfen.", 403: "Zugriffsrechte prüfen.",
-                 404: "Serveradresse und Modell prüfen.", 429: "API-Limit oder Guthaben prüfen."}
-        raise RuntimeError(f"Transkriptionsserver meldet HTTP {error.code}. "
-                           + hints.get(error.code, "Server und Modellkonfiguration prüfen.")) from None
+        hints = {
+            401: "API-Schlüssel prüfen.",
+            403: "Zugriffsrechte prüfen.",
+            404: "Serveradresse und Modell prüfen.",
+            429: "API-Limit oder Guthaben prüfen.",
+        }
+        hint = WorkerMessage(hints.get(error.code, "Server und Modellkonfiguration prüfen."))
+        message = WorkerMessage("Transkriptionsserver meldet HTTP {code}. {hint}", code=error.code, hint=hint)
+        raise RuntimeError(message) from None
     except (URLError, TimeoutError) as error:
-        raise RuntimeError("Verbindung zum Transkriptionsserver fehlgeschlagen oder Zeitlimit erreicht.") from error
+        raise RuntimeError(WorkerMessage(
+            "Verbindung zum Transkriptionsserver fehlgeschlagen oder Zeitlimit erreicht.")) from error
     except ValueError as error:
-        raise ValueError("Der Transkriptionsserver hat kein gültiges JSON geliefert.") from error
+        raise ValueError(WorkerMessage("Der Transkriptionsserver hat kein gültiges JSON geliefert.")) from error
 
     try:
         segments = result["segments"]
@@ -70,30 +79,32 @@ def request_segments(url, model, key, audio, duration):
             if text and start < duration:
                 yield start, min(end, duration), text
     except (KeyError, TypeError, ValueError, AttributeError) as error:
-        raise ValueError("Der Server muss verbose_json mit Segment-Zeitstempeln liefern.") from error
+        raise ValueError(WorkerMessage("Der Server muss verbose_json mit Segment-Zeitstempeln liefern.")) from error
 
 
 def transcribe(paths, progress, *, base_url, model, key, preview, percent=None):
     url = endpoint(base_url)
     if not model.strip() or any(char in model for char in "\r\n"):
-        raise ValueError("Bitte ein gültiges Transkriptionsmodell angeben.")
+        raise ValueError(WorkerMessage("Bitte ein gültiges Transkriptionsmodell angeben."))
     result = []
     labels = ("Ich", "Gespräch") if len(paths) == 2 else ("",)
     for track, path in enumerate(paths):
         offset = 0
         while True:
-            progress(f"Spur {track + 1} · Abschnitt {offset // CHUNK_SECONDS + 1} transkribieren …")
+            progress(WorkerMessage("Spur {track} · Abschnitt {part} transkribieren …",
+                        track=track + 1, part=offset // CHUNK_SECONDS + 1))
             command = ["ffmpeg", "-nostdin", "-v", "error", "-ss", str(offset),
                        "-i", str(path.resolve()), "-t", str(CHUNK_SECONDS), "-vn",
                        "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "pipe:1"]
             decoded = subprocess.run(command, capture_output=True, timeout=120)
             if decoded.returncode:
-                raise RuntimeError(f"Die Audiodatei {path.name} konnte nicht gelesen werden.")
+                raise RuntimeError(WorkerMessage("Die Audiodatei {filename} konnte nicht gelesen werden.",
+                                                 filename=path.name))
             pcm = decoded.stdout
             duration = len(pcm) / (2 * SAMPLE_RATE)
             if not duration:
                 if not offset:
-                    raise ValueError(f"Die Datei {path.name} enthält keine Audiodaten.")
+                    raise ValueError(WorkerMessage("Die Datei {filename} enthält keine Audiodaten.", filename=path.name))
                 break
             if any(pcm):
                 audio = io.BytesIO()

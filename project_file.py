@@ -1,6 +1,7 @@
 """Project marker for meeting2txt recording folders."""
 import json
 from pathlib import Path
+from i18n import tr
 
 PROJECT_FILE = ".meeting2txt-project.json"
 
@@ -14,7 +15,7 @@ def ensure_project(folder):
         data = json.loads(marker.read_text(encoding="utf-8"))
         if (not isinstance(data, dict) or data.get("application") != "meeting2txt"
                 or data.get("version") != 1):
-            raise ValueError(f"Ungültige Projektdatei: {marker}")
+            raise ValueError(tr("Ungültige Projektdatei: {marker}", marker=marker))
         return marker
     with marker.open("x", encoding="utf-8") as stream:
         json.dump({"application": "meeting2txt", "version": 1}, stream)

@@ -29,8 +29,12 @@ jobs:
           name="meeting2txt-$version"
           grep -Fxq "**Aktuelle Version: $version**" README.md
           git archive --format=tar.gz --prefix="$name/" --output="$RUNNER_TEMP/$name.tar.gz" "$GITHUB_SHA" -- \
-            '*.py' '*.sh' '*.svg' LICENSE THIRD_PARTY_NOTICES.md README.md ANLEITUNG.md requirements.txt docs/hauptfenster.png
+            '*.py' '*.sh' '*.svg' LICENSE THIRD_PARTY_NOTICES.md README.md ANLEITUNG.md 'MANUAL.*.md' requirements.txt locales docs/hauptfenster.png docs/main-window-en.png
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          test -s "$RUNNER_TEMP/$name/MANUAL.en.md"
+          test -s "$RUNNER_TEMP/$name/docs/main-window-en.png"
+          test -s "$RUNNER_TEMP/$name/locales/en/language.json"
+          MEETING2TXT_LANGUAGE=en bash "$RUNNER_TEMP/$name/install.sh" --dry-run | grep -F 'Check system tools'
           test -s "$RUNNER_TEMP/$name/LICENSE"
           test -s "$RUNNER_TEMP/$name/THIRD_PARTY_NOTICES.md"
           test "$(bash "$RUNNER_TEMP/$name/install.sh" --version)" = "meeting2txt $version"

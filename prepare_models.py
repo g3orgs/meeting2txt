@@ -7,6 +7,7 @@ import tempfile
 import wave
 from pathlib import Path
 
+from i18n import tr
 from session_log import diagnostic_fields
 from speech import ASR_MODEL, _cached_model, _check_alignment_resources
 
@@ -14,7 +15,7 @@ from speech import ASR_MODEL, _cached_model, _check_alignment_resources
 def runtime_check():
     version = importlib.metadata.version("whisperx")
     if version != "3.8.6":
-        raise RuntimeError(f"WhisperX 3.8.6 wird benötigt; installiert ist {version}.")
+        raise RuntimeError(tr("WhisperX 3.8.6 wird benötigt; installiert ist {version}.", version=version))
     try:
         import tokenizers
         print(f"WhisperX-Python: {sys.executable}", flush=True)
@@ -23,17 +24,17 @@ def runtime_check():
         from whisperx.asr import load_model  # noqa: F401
     except (ImportError, RuntimeError, OSError) as error:
         raise RuntimeError(
-            f"WhisperX-Spracherkennung kann nicht starten: {error}\n"
-            "Bitte install.sh aus dem aktuellen Projektpaket erneut ausführen."
+            tr("WhisperX-Spracherkennung kann nicht starten: {error}\n"
+               "Bitte install.sh aus dem aktuellen Projektpaket erneut ausführen.", error=error)
         ) from error
-    print("Bereit: WhisperX-Laufzeitumgebung.")
+    print(tr("Bereit: WhisperX-Laufzeitumgebung."))
 
 
 def check():
     runtime_check()
     _cached_model(ASR_MODEL, ("model.bin", "tokenizer.json"))
     _check_alignment_resources()
-    print("Bereit: WhisperX, deutsches Sprachmodell, Zeitstempelmodell und NLTK-Daten.")
+    print(tr("Bereit: WhisperX, deutsches Sprachmodell, Zeitstempelmodell und NLTK-Daten."))
 
 
 def download(model=None):
@@ -41,30 +42,30 @@ def download(model=None):
         print(json.dumps({"percent": percent, "label": label, "estimate_mb": estimate_mb,
                           "limit": limit}, ensure_ascii=False), flush=True)
 
-    stage(0, "WhisperX-Laufzeitumgebung wird geprüft …")
+    stage(0, tr("WhisperX-Laufzeitumgebung wird geprüft …"))
     runtime_check()
     if model != "alignment":
         from huggingface_hub import snapshot_download
 
-        stage(5, "Sprachmodell wird geladen …", 486, 95 if model else 55)
+        stage(5, tr("Sprachmodell wird geladen …"), 486, 95 if model else 55)
         snapshot_download(ASR_MODEL)
     if model != "base":
         import nltk
         import torchaudio
 
-        stage(5 if model else 55, "Deutsches Zeitstempelmodell wird geladen …", 378, 93)
+        stage(5 if model else 55, tr("Deutsches Zeitstempelmodell wird geladen …"), 378, 93)
         torchaudio.pipelines.VOXPOPULI_ASR_BASE_10K_DE.get_model()
-        stage(93, "Deutsche Satzgrenzen werden geladen …")
+        stage(93, tr("Deutsche Satzgrenzen werden geladen …"))
         if not nltk.download("punkt_tab", quiet=True):
-            raise RuntimeError("NLTK-Daten punkt_tab konnten nicht geladen werden.")
-    stage(96, "Modelldateien werden geprüft …")
+            raise RuntimeError(tr("NLTK-Daten punkt_tab konnten nicht geladen werden."))
+    stage(96, tr("Modelldateien werden geprüft …"))
     if model == "base":
         _cached_model(ASR_MODEL, ("model.bin", "tokenizer.json"))
     elif model == "alignment":
         _check_alignment_resources()
     else:
         check()
-        stage(99, "Spracherkennung und Zeitstempel werden offline getestet …")
+        stage(99, tr("Spracherkennung und Zeitstempel werden offline getestet …"))
         smoke()
 
 
@@ -85,16 +86,16 @@ def smoke():
     speech._check_alignment_resources()
     _, metadata = whisperx.load_align_model("de", "cpu", model_cache_only=True)
     if metadata.get("language") != "de":
-        raise RuntimeError("Das deutsche Zeitstempelmodell konnte nicht geprüft werden.")
-    print("Offline-Test bestanden: Spracherkennung und deutsches Zeitstempelmodell starten.")
+        raise RuntimeError(tr("Das deutsche Zeitstempelmodell konnte nicht geprüft werden."))
+    print(tr("Offline-Test bestanden: Spracherkennung und deutsches Zeitstempelmodell starten."))
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=tr("Modellressourcen für die deutsche Transkription herunterladen und prüfen."))
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--download", action="store_true", help="fehlende Modelle laden und testen")
-    mode.add_argument("--smoke", action="store_true", help="vorhandene Modelle offline starten")
-    mode.add_argument("--runtime-check", action="store_true", help="nur WhisperX-Umgebung prüfen")
+    mode.add_argument("--download", action="store_true", help=tr("fehlende Modelle laden und testen"))
+    mode.add_argument("--smoke", action="store_true", help=tr("vorhandene Modelle offline starten"))
+    mode.add_argument("--runtime-check", action="store_true", help=tr("nur WhisperX-Umgebung prüfen"))
     parser.add_argument("--model", choices=("base", "alignment"))
     args = parser.parse_args()
     try:
@@ -105,5 +106,5 @@ if __name__ == "__main__":
     except Exception as error:
         if args.download:
             print(json.dumps(diagnostic_fields(error)), flush=True)
-        print(f"Einrichtung unvollständig: {error}", file=sys.stderr)
+        print(tr("Einrichtung unvollständig: {error}", error=error), file=sys.stderr)
         sys.exit(1)

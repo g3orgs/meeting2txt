@@ -8,7 +8,7 @@ import app_update
 
 
 class AppUpdateTest(unittest.TestCase):
-    def test_tar_update_extracts_licenses_and_ignores_links(self):
+    def test_tar_update_extracts_app_and_locale_resources_and_ignores_other_paths(self):
         commit = "a" * 40
         prefix = f"meeting2txt-{commit}/"
         files = {
@@ -16,6 +16,15 @@ class AppUpdateTest(unittest.TestCase):
             "install.sh": b"exit 0\n",
             "LICENSE": b"license\n",
             "THIRD_PARTY_NOTICES.md": b"notices\n",
+            "README.md": b"Read me",
+            "ANLEITUNG.md": b"Hilfe",
+            "MANUAL.en.md": b"Help",
+            "locales/en/language.json": b'{"name":"English"}',
+            "locales/en/workers.json": b'{"Modell":"Model"}',
+            "locales/en/installer.tsv": b"Modell\tModel",
+            "cli_i18n.sh": b"# helper",
+            "docs/main-window-en.png": b"English screenshot",
+            "docs/hauptfenster.png": b"Deutscher Screenshot",
         }
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as package:
@@ -27,11 +36,15 @@ class AppUpdateTest(unittest.TestCase):
             link.type = tarfile.SYMTYPE
             link.linkname = "/etc/passwd"
             package.addfile(link)
+            for name in ("locales/en/extra.py", "docs/arbitrary.png", "locales/../other.json",
+                         "locales/en/subdir/catalog.json", "other/locales/en/catalog.json"):
+                package.addfile(tarfile.TarInfo(prefix + name))
 
         def verify_installer(args, *, cwd, check):
             self.assertEqual(args, ["bash", "install.sh"])
             self.assertTrue(check)
-            self.assertEqual({path.name: path.read_bytes() for path in Path(cwd).iterdir()}, files)
+            self.assertEqual({str(path.relative_to(cwd)): path.read_bytes()
+                              for path in Path(cwd).rglob("*") if path.is_file()}, files)
 
         with patch.object(app_update, "fetch", return_value=archive.getvalue()) as fetch, \
                 patch.object(app_update.subprocess, "run", side_effect=verify_installer) as run:

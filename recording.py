@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from i18n import format_number, tr
 from transcripts import TranscriptFiles, directory_lock, sidecars_to_move
 from project_file import ensure_project
 from audio_formats import FORMATS, DEFAULT_QUALITY
@@ -43,14 +44,14 @@ class Recording:
         if path.is_file():
             data = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
-                raise ValueError(f"Ungültige Aufnahmedatei: {path}")
+                raise ValueError(tr("Ungültige Aufnahmedatei: {path}", path=path))
             fmt, tracks = data.get("format"), data.get("tracks")
             if (not isinstance(fmt, str) or fmt not in FORMATS or
                     not isinstance(tracks, list) or not 1 <= len(tracks) <= 2 or
                     any(not isinstance(track, str) or track not in TRACKS for track in tracks) or
                     len(set(tracks)) != len(tracks) or
                     data.get("quality") not in FORMATS[fmt]):
-                raise ValueError(f"Ungültige Aufnahmedatei: {path}")
+                raise ValueError(tr("Ungültige Aufnahmedatei: {path}", path=path))
             return data
         return {"format": "opus", "tracks": list(TRACKS), "quality": "32 kbit/s"}
 
@@ -78,7 +79,7 @@ class Recording:
                     duration = max(duration or 0, seconds)
             except (OSError, ValueError, subprocess.SubprocessError):
                 continue
-        minutes = "Dauer unbekannt" if duration is None else _display_amount(duration / 60, "min")
+        minutes = tr("Dauer unbekannt") if duration is None else _display_amount(duration / 60, "min")
         return f"{minutes} · {_display_amount(size / 1_000_000, 'MB')}"
 
     def reserve(self):
@@ -86,16 +87,16 @@ class Recording:
             files = TranscriptFiles.for_recording(self)
             for path in (*files.pair(False), *files.pair(True)):
                 if os.path.lexists(path):
-                    raise FileExistsError(f"Ergebnisdatei existiert bereits: {path}")
+                    raise FileExistsError(tr("Ergebnisdatei existiert bereits: {path}", path=path))
             _reserve(self.paths)
 
     @classmethod
     def create(cls, project, title, fmt="opus", quality="32 kbit/s", tracks=TRACKS):
         if fmt not in FORMATS or quality not in FORMATS[fmt]:
-            raise ValueError("Unbekanntes Aufnahmeformat oder Qualitätsstufe.")
+            raise ValueError(tr("Unbekanntes Aufnahmeformat oder Qualitätsstufe."))
         tracks = tuple(tracks)
         if not 1 <= len(tracks) <= 2 or len(set(tracks)) != len(tracks) or any(track not in TRACKS for track in tracks):
-            raise ValueError("Mindestens eine Aufnahmespur wird benötigt.")
+            raise ValueError(tr("Mindestens eine Aufnahmespur wird benötigt."))
         ensure_project(project)
         now = datetime.now()
         day = project / now.strftime("%Y-%m-%d")
@@ -127,10 +128,10 @@ class Recording:
     def import_file(cls, project, source, title):
         source = Path(source)
         if not source.is_file() or source.stat().st_size == 0:
-            raise ValueError("Die Audiodatei fehlt oder ist leer.")
+            raise ValueError(tr("Die Audiodatei fehlt oder ist leer."))
         fmt = source.suffix.lower().lstrip(".")
         if fmt not in FORMATS and fmt != "wav":
-            raise ValueError("Dieses Audioformat kann nicht importiert werden.")
+            raise ValueError(tr("Dieses Audioformat kann nicht importiert werden."))
         stored_format = "flac" if fmt == "wav" else fmt
         entry = cls.create(Path(project), title, stored_format,
                            DEFAULT_QUALITY[stored_format], ("Gespräch",))
@@ -143,7 +144,7 @@ class Recording:
             else:
                 shutil.copyfile(source, destination)
             if destination.stat().st_size == 0:
-                raise ValueError("Die importierte Audiodatei ist leer.")
+                raise ValueError(tr("Die importierte Audiodatei ist leer."))
         except (OSError, ValueError, subprocess.CalledProcessError):
             destination.unlink(missing_ok=True)
             (entry.folder / "aufnahme.json").unlink(missing_ok=True)
@@ -160,7 +161,7 @@ class Recording:
         if (day.parent.resolve() != Path(project).resolve()
                 or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day.name)
                 or day.is_symlink() or folder.is_symlink()):
-            raise ValueError("Der Aufnahmeordner liegt außerhalb der erwarteten Projektstruktur.")
+            raise ValueError(tr("Der Aufnahmeordner liegt außerhalb der erwarteten Projektstruktur."))
         with directory_lock(day):
             if dedicated:
                 with directory_lock(folder):
@@ -187,7 +188,7 @@ class Recording:
         destination = day / new.stem
         with directory_lock(day):
             if os.path.lexists(destination):
-                raise FileExistsError(f"Aufnahmeordner existiert bereits: {destination}")
+                raise FileExistsError(tr("Aufnahmeordner existiert bereits: {destination}", destination=destination))
             if self.folder == day:
                 destination.mkdir()
                 moved = []
@@ -279,8 +280,8 @@ def recordings(project):
 
 def _display_amount(amount, unit):
     if 0 < amount < 0.01:
-        return f"< 0,01 {unit}"
-    return f"{amount:.2f}".replace(".", ",") + f" {unit}"
+        return f"< {format_number(0.01, 2)} {unit}"
+    return f"{format_number(amount, 2)} {unit}"
 
 
 if __name__ == "__main__":

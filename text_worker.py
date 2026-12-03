@@ -2,11 +2,12 @@
 import json
 import os
 import sys
-from session_log import diagnostic_fields
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
+from i18n import tr
+from session_log import diagnostic_fields
 from redact_worker import event, suggest
 from remote_transcription import NoRedirect, endpoint
 
@@ -22,7 +23,7 @@ def api(config, suffix, body=None):
     endpoint(base)  # Apply the same base URL checks as the audio API.
     key = config.get("key")
     if key and urlsplit(base).scheme != "https":
-        raise ValueError("Für einen API-Schlüssel ist HTTPS erforderlich.")
+        raise ValueError(tr("Für einen API-Schlüssel ist HTTPS erforderlich."))
     headers = {"Accept": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
@@ -35,18 +36,18 @@ def api(config, suffix, body=None):
         with build_opener(NoRedirect()).open(request, timeout=30 if body is None else 300) as response:
             return json.load(response)
     except HTTPError as error:
-        raise RuntimeError(f"Text-API meldet HTTP {error.code}. Zugang, Modell oder API-Limit prüfen.") from None
+        raise RuntimeError(tr("Text-API meldet HTTP {code}. Zugang, Modell oder API-Limit prüfen.", code=error.code)) from None
     except (URLError, TimeoutError):
-        raise RuntimeError("Die Text-API ist nicht erreichbar oder hat zu lange gebraucht.") from None
+        raise RuntimeError(tr("Die Text-API ist nicht erreichbar oder hat zu lange gebraucht.")) from None
     except ValueError:
-        raise RuntimeError("Die Text-API hat kein gültiges JSON geliefert.") from None
+        raise RuntimeError(tr("Die Text-API hat kein gültiges JSON geliefert.")) from None
 
 
 def generate(config, messages):
     if config["backend"] == "openai":
         result = api(config, "/responses", {"model": config["model"], "input": messages, "store": False})
         if result.get("status") != "completed":
-            raise ValueError("OpenAI hat den Textauftrag nicht vollständig abgeschlossen.")
+            raise ValueError(tr("OpenAI hat den Textauftrag nicht vollständig abgeschlossen."))
         answer = "\n".join(part["text"] for item in result.get("output", [])
                            if item.get("type") == "message" for part in item.get("content", [])
                            if part.get("type") == "output_text")
@@ -54,10 +55,10 @@ def generate(config, messages):
         result = api(config, "/chat/completions", {"model": config["model"], "messages": messages})
         choice = result["choices"][0]
         if choice.get("finish_reason") == "length":
-            raise ValueError("Das Textmodell hat die Ausgabe wegen eines Längenlimits abgebrochen.")
+            raise ValueError(tr("Das Textmodell hat die Ausgabe wegen eines Längenlimits abgebrochen."))
         answer = choice["message"]["content"]
     if not isinstance(answer, str) or not answer.strip():
-        raise ValueError("Das Modell hat keinen bearbeiteten Text geliefert.")
+        raise ValueError(tr("Das Modell hat keinen bearbeiteten Text geliefert."))
     return answer.strip()
 
 
@@ -76,7 +77,7 @@ def run(request):
     if operation == "redact":
         suggest(request, complete=lambda messages: generate(config, messages))
         return
-    messages = [{"role": "system", "content": INSTRUCTION},
+    messages = [{"role": "system", "content": tr(INSTRUCTION)},
                 {"role": "user", "content": json.dumps(
                     {"arbeitsauftrag": request["prompt"], "transkript": request["text"]}, ensure_ascii=False)}]
     if config["backend"] == "local":
@@ -85,7 +86,7 @@ def run(request):
     else:
         answer = generate(config, messages)
     if not answer.strip():
-        raise ValueError("Das Modell hat keinen bearbeiteten Text geliefert.")
+        raise ValueError(tr("Das Modell hat keinen bearbeiteten Text geliefert."))
     event(text=answer.strip())
 
 
@@ -94,7 +95,7 @@ if __name__ == "__main__":
     try:
         run(json.load(sys.stdin))
     except (KeyError, TypeError, IndexError, AttributeError):
-        event(error="Die Text-API hat ein unerwartetes Antwortformat geliefert.")
+        event(error=tr("Die Text-API hat ein unerwartetes Antwortformat geliefert."))
         sys.exit(1)
     except Exception as error:
         event(error=str(error), **diagnostic_fields(error))

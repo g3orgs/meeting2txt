@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 from cyber_button import CyberButton as QPushButton
 
+from i18n import set_language, tr
 import session_log
 from audio import Audio, RATE, sources
 from app_update import REPO_URL
@@ -50,17 +51,19 @@ class Source(QWidget):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(label(title, "section"))
+        self.title_key = title
+        self.heading = label("", "section")
+        layout.addWidget(self.heading)
         self.combo = QComboBox()
         self.combo.setMinimumHeight(34)
-        self.combo.setAccessibleName(title)
+        self.default = None
+        self.default_name = ""
         layout.addWidget(self.combo)
         self.meter = QHBoxLayout()
         self.bar = QProgressBar()
         self.bar.setRange(0, 60)
         self.bar.setFixedHeight(9)
         self.bar.setTextVisible(False)
-        self.bar.setAccessibleName("Spitzenpegel " + title)
         self.meter.addWidget(self.bar)
         self.db = label("", "subtle")
         self.db.setFixedWidth(84)
@@ -71,6 +74,15 @@ class Source(QWidget):
         self.bar_color = None
         self.appearance = theme_name(QSettings("meeting2txt", "recorder"))
         self.display(-60)
+
+    def retranslate_ui(self):
+        title = tr(self.title_key)
+        self.heading.setText(title)
+        self.combo.setAccessibleName(title)
+        self.bar.setAccessibleName(tr("Spitzenpegel {device}", device=title))
+        for i in range(self.combo.count()):
+            if self.combo.itemData(i) == self.default:
+                self.combo.setItemText(i, tr("{device} (System)", device=self.default_name))
 
     def display(self, db):
         self.bar.setValue(round(60 + db))
@@ -88,8 +100,11 @@ class Source(QWidget):
         previous = self.combo.currentData()
         self.combo.blockSignals(True)
         self.combo.clear()
+        self.default = default
+        self.default_name = choices.get(default, "")
         for key, description in choices.items():
-            self.combo.addItem(description + (" (System)" if key == default else ""), key)
+            text = tr("{device} (System)", device=description) if key == default else description
+            self.combo.addItem(text, key)
         self.combo.setCurrentIndex(max(0, self.combo.findData(previous if previous in choices else default)))
         self.combo.blockSignals(False)
 
@@ -99,11 +114,12 @@ class Window(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("meeting2txt")
-        log.info("Hauptfenster wird aufgebaut")
         screen = QApplication.primaryScreen()
         available = screen.availableGeometry() if screen else None
         self.resize(740, min(760, max(600, available.height() - 80)) if available else 760)
         self.settings = QSettings("meeting2txt", "recorder")
+        set_language(self.settings.value("language", "de"))
+        log.info(tr("Hauptfenster wird aufgebaut"))
         self.temp = tempfile.TemporaryDirectory(prefix="meeting2txt-")
         self.session = None
         self.transcript_dialog = None
@@ -115,13 +131,16 @@ class Window(QMainWindow):
         self.update_check = None
         self.available_update = None
         self.update_status = ""
+        self.update_status_message = ("", {})
+        self.status_message = ("", {})
+        self.status_prefix = ""
         self.pending_update = None
         self.history_probe = None
         self.audio = Audio(self)
         self.player = QProcess(self)
         self.player.setStandardOutputFile(QProcess.nullDevice())
         self.player.finished.connect(self.playback_finished)
-        self.player.errorOccurred.connect(lambda _: self.status.setText("Abspielen fehlgeschlagen."))
+        self.player.errorOccurred.connect(lambda _: self.set_status("Abspielen fehlgeschlagen."))
         body = QWidget()
         body.setObjectName("recorderWindow")
         self.setCentralWidget(body)
@@ -129,15 +148,14 @@ class Window(QMainWindow):
         layout.setContentsMargins(24, 18, 24, 18)
         layout.setSpacing(9)
         top = QHBoxLayout()
-        top.addWidget(label("Meeting aufnehmen", "heading"))
+        self.heading = label("", "heading")
+        top.addWidget(self.heading)
         top.addStretch()
         self.settings_button = button("⚙", self.show_settings_menu)
         settings_icon = QIcon.fromTheme("configure")
         if not settings_icon.isNull():
             self.settings_button.setIcon(settings_icon)
             self.settings_button.setText("")
-        self.settings_button.setToolTip("Einstellungen")
-        self.settings_button.setAccessibleName("Einstellungen")
         settings_column = QVBoxLayout()
         settings_column.setSpacing(2)
         version = label(f"V {VERSION}", "subtle")
@@ -146,7 +164,6 @@ class Window(QMainWindow):
         version_row.addWidget(version)
         self.update_link = QToolButton()
         self.update_link.setObjectName("updateLink")
-        self.update_link.setText("Neue Version verfügbar")
         self.update_link.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.update_link.setCursor(Qt.CursorShape.PointingHandCursor)
         self.update_link.clicked.connect(self.offer_update)
@@ -156,47 +173,47 @@ class Window(QMainWindow):
         settings_column.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignRight)
         top.addLayout(settings_column)
         layout.addLayout(top)
-        layout.addWidget(label("Projektordner"))
+        self.folder_label = label("")
+        layout.addWidget(self.folder_label)
         folder_row = QHBoxLayout()
         self.folder = QLineEdit(self.settings.value("project", ""))
-        self.folder.setPlaceholderText("Projektordner auswählen …")
         self.folder.setReadOnly(True)
         folder_row.addWidget(self.folder)
-        self.choose = button("Ordner wählen …", self.pick_folder)
+        self.choose = button("", self.pick_folder)
         self.choose.setIcon(QIcon.fromTheme("document-open-folder"))
         folder_row.addWidget(self.choose)
         layout.addLayout(folder_row)
-        layout.addWidget(label("Meetingtitel"))
+        self.title_label = label("")
+        layout.addWidget(self.title_label)
         self.title = QLineEdit()
-        self.title.setPlaceholderText("Optional, z. B. Statusmeeting")
         layout.addWidget(self.title)
         source_row = QHBoxLayout()
         source_row.setSpacing(18)
         self.mic, self.output = Source("Mikrofon"), Source("Gesprächston")
-        self.output.setToolTip("Nimmt alle Programme auf, die über diesen Audioausgang spielen.")
         for source in (self.mic, self.output):
             source_row.addWidget(source, 1)
             source.combo.currentIndexChanged.connect(self.preview)
         layout.addLayout(source_row)
-        layout.addWidget(label("Pegelvorschau für die gewählten Quellen.", "section"))
+        self.level_heading = label("", "section")
+        layout.addWidget(self.level_heading)
         meter_row = QHBoxLayout()
         meter_row.setSpacing(18)
         for source in (self.mic, self.output):
             meter_row.addLayout(source.meter, 1)
         layout.addLayout(meter_row)
         mute_row = QHBoxLayout()
-        self.mute_mic = QCheckBox("Mikrofon nicht aufnehmen")
-        self.mute_output = QCheckBox("Gesprächston nicht aufnehmen")
+        self.mute_mic = QCheckBox()
+        self.mute_output = QCheckBox()
         for widget in (self.mute_mic, self.mute_output):
             mute_row.addWidget(widget)
             widget.toggled.connect(self.controls)
         mute_row.addStretch()
         layout.addLayout(mute_row)
         test_row = QHBoxLayout()
-        self.refresh = button("Quellen aktualisieren", self.load_sources)
-        self.probe = button("5 s Tonprobe", lambda: self.begin(True))
-        self.listen = [button("Mikro hören", lambda: self.play_probe(0)),
-                       button("Gespräch hören", lambda: self.play_probe(1))]
+        self.refresh = button("", self.load_sources)
+        self.probe = button("", lambda: self.begin(True))
+        self.listen = [button("", lambda: self.play_probe(0)),
+                       button("", lambda: self.play_probe(1))]
         for widget in (self.refresh, self.probe, *self.listen):
             test_row.addWidget(widget)
         test_row.addStretch()
@@ -205,7 +222,7 @@ class Window(QMainWindow):
         line.setFrameShape(QFrame.Shape.HLine)
         layout.addWidget(line)
         action_row = QHBoxLayout()
-        self.record = button("Aufnahme starten", self.toggle)
+        self.record = button("", self.toggle)
         self.record.setObjectName("record")
         action_row.addWidget(self.record)
         self.clock = label("00:00:00")
@@ -217,12 +234,13 @@ class Window(QMainWindow):
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.status)
         history_heading = QHBoxLayout()
-        history_heading.addWidget(label("Aufnahmen im Projekt", "section"))
+        self.history_heading = label("", "section")
+        history_heading.addWidget(self.history_heading)
         history_heading.addStretch()
-        self.import_button = button("Audiodatei öffnen …", self.import_audio)
+        self.import_button = button("", self.import_audio)
         self.import_button.setIcon(QIcon.fromTheme("document-open"))
         history_heading.addWidget(self.import_button)
-        self.import_project_button = button("Ins Projekt importieren …", self.import_into_project)
+        self.import_project_button = button("", self.import_into_project)
         history_heading.addWidget(self.import_project_button)
         layout.addLayout(history_heading)
         self.history = QListWidget()
@@ -231,9 +249,9 @@ class Window(QMainWindow):
         self.history.currentItemChanged.connect(self.controls)
         layout.addWidget(self.history, 1)
         history_row = QHBoxLayout()
-        self.transcribe_button = button("Anhören / Transkribieren …", self.open_selected_transcript)
-        self.rename = button("Titel ändern …", self.rename_recording)
-        self.delete_button = button("Aufnahme löschen", self.delete_recording)
+        self.transcribe_button = button("", self.open_selected_transcript)
+        self.rename = button("", self.rename_recording)
+        self.delete_button = button("", self.delete_recording)
         for widget in (self.transcribe_button, self.rename, self.delete_button):
             history_row.addWidget(widget)
         history_row.addStretch()
@@ -251,18 +269,66 @@ class Window(QMainWindow):
         self.devices.setProcessEnvironment(environment)
         self.devices.readyReadStandardOutput.connect(self.device_events)
         self.devices.start("pactl", ["subscribe"])
+        self.retranslate_ui()
         self.reload_history()
         self.load_sources()
         QTimer.singleShot(0, self.check_first_start_models)
+
+    def retranslate_ui(self):
+        """Refresh labels in place so recording and playback keep their state."""
+        self.heading.setText(tr("Meeting aufnehmen"))
+        self.folder_label.setText(tr("Projektordner"))
+        self.title_label.setText(tr("Meetingtitel"))
+        self.level_heading.setText(tr("Pegelvorschau für die gewählten Quellen."))
+        self.history_heading.setText(tr("Aufnahmen im Projekt"))
+        self.choose.setText(tr("Ordner wählen …"))
+        self.refresh.setText(tr("Quellen aktualisieren"))
+        self.probe.setText(tr("5 s Tonprobe"))
+        self.listen[0].setText(tr("Mikro hören"))
+        self.listen[1].setText(tr("Gespräch hören"))
+        self.import_button.setText(tr("Audiodatei öffnen …"))
+        self.import_project_button.setText(tr("Ins Projekt importieren …"))
+        self.rename.setText(tr("Titel ändern …"))
+        self.delete_button.setText(tr("Aufnahme löschen"))
+        self.mute_mic.setText(tr("Mikrofon nicht aufnehmen"))
+        self.mute_output.setText(tr("Gesprächston nicht aufnehmen"))
+        self.settings_button.setToolTip(tr("Einstellungen"))
+        self.settings_button.setAccessibleName(tr("Einstellungen"))
+        self.update_link.setText(tr("Neue Version verfügbar"))
+        self.folder.setPlaceholderText(tr("Projektordner auswählen …"))
+        self.title.setPlaceholderText(tr("Optional, z. B. Statusmeeting"))
+        self.output.setToolTip(tr("Nimmt alle Programme auf, die über diesen Audioausgang spielen."))
+        for source in (self.mic, self.output):
+            source.retranslate_ui()
+        self.controls()
+        if self.available_update:
+            self.update_link.setToolTip(tr("meeting2txt {version} von GitHub", version=self.available_update["version"]))
+        update, arguments = self.update_status_message
+        self.set_update_status(update, **arguments)
+        message, arguments = self.status_message
+        self.set_status(message, prefix=self.status_prefix, **arguments)
+        if self.history.count():
+            self.reload_history(self.selected())
+        if self.transcript_dialog:
+            self.transcript_dialog.retranslate_ui()
+
+    def set_status(self, template, *, prefix="", **values):
+        self.status_message = template, values
+        self.status_prefix = prefix
+        self.status.setText(" ".join(filter(None, (tr(prefix), tr(template, **values)))))
+
+    def set_update_status(self, template, **values):
+        self.update_status_message = template, values
+        self.update_status = tr(template, **values)
+        self.update_state_changed.emit()
 
     def check_for_update(self):
         if self.update_check:
             return
         process = QProcess(self)
         self.update_check = process
-        log.info("Updateprüfung gestartet")
-        self.update_status = "Suche nach neuer Version …"
-        self.update_state_changed.emit()
+        log.info(tr("Updateprüfung gestartet"))
+        self.set_update_status("Suche nach neuer Version …")
         process.finished.connect(lambda code, _: self.update_checked(code))
         process.errorOccurred.connect(lambda error: self.update_checked(-1)
                                      if error == QProcess.ProcessError.FailedToStart else None)
@@ -279,37 +345,38 @@ class Window(QMainWindow):
             self.available_update = json.loads(output) if output else None
             if self.available_update:
                 version = self.available_update["version"]
-                self.update_link.setToolTip(f"meeting2txt {version} von GitHub")
-                self.update_status = f"Version {version} ist verfügbar."
+                self.update_link.setToolTip(tr("meeting2txt {version} von GitHub", version=version))
+                template, values = "Version {version} ist verfügbar.", {"version": version}
             else:
-                self.update_status = f"Version {VERSION} ist aktuell."
+                template, values = "Version {version} ist aktuell.", {"version": VERSION}
             self.update_link.setVisible(bool(self.available_update))
         except (ValueError, KeyError, TypeError):
-            self.update_status = "GitHub konnte nicht auf eine neue Version geprüft werden."
+            template, values = "GitHub konnte nicht auf eine neue Version geprüft werden.", {}
         finally:
-            log.info("Updateprüfung beendet · Exit=%d · Update gefunden=%s", code, bool(self.available_update))
+            log.info(tr("Updateprüfung beendet · Exit=%d · Update gefunden=%s"), code, bool(self.available_update))
             process.deleteLater()
-            self.update_state_changed.emit()
+        self.set_update_status(template, **values)
 
     def offer_update(self):
         if not self.available_update:
             return
         if self.session or (self.transcript_dialog and
                             (self.transcript_dialog.process or self.transcript_dialog.file_tasks)):
-            self.status.setText("Bitte Aufnahme oder Transkriptionsauftrag vor dem Update beenden.")
+            self.set_status("Bitte Aufnahme oder Transkriptionsauftrag vor dem Update beenden.")
             return
         terminal = next(((path, flag) for name, flag in (
             ("x-terminal-emulator", "-e"), ("gnome-terminal", "--"),
             ("konsole", "-e"), ("xterm", "-e")) if (path := shutil.which(name))), None)
         update = self.available_update
         if not terminal:
-            self.status.setText("Kein Terminal gefunden. Das Update lässt sich auf GitHub herunterladen.")
+            self.set_status("Kein Terminal gefunden. Das Update lässt sich auf GitHub herunterladen.")
             QDesktopServices.openUrl(QUrl(f"{REPO_URL}/archive/{update['commit']}.tar.gz"))
             return
         answer = QMessageBox.question(
-            self, "meeting2txt aktualisieren",
-            f"Version {update['version']} von GitHub installieren? "
-            "meeting2txt wird geschlossen und nach erfolgreicher Installation automatisch neu gestartet.",
+            self, tr("meeting2txt aktualisieren"),
+            tr("Version {version} von GitHub installieren? "
+               "meeting2txt wird geschlossen und nach erfolgreicher Installation automatisch neu gestartet.",
+               version=update["version"]),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)
         if answer == QMessageBox.StandardButton.Yes:
@@ -352,15 +419,15 @@ class Window(QMainWindow):
         python = python_for_whisperx(self.settings)
         cache = configured_cache(self.settings) or default_cache()
         if BaseModelSetupDialog(python, self, cache_dir=cache).exec():
-            self.status.setText("Basismodelle sind bereit. Die lokale Transkription kann starten.")
+            self.set_status("Basismodelle sind bereit. Die lokale Transkription kann starten.")
 
     def pick_folder(self):
-        directory = QFileDialog.getExistingDirectory(self, "Projektordner wählen", self.folder.text())
+        directory = QFileDialog.getExistingDirectory(self, tr("Projektordner wählen"), self.folder.text())
         if directory:
             try:
                 ensure_project(directory)
             except (OSError, ValueError) as error:
-                self.status.setText(str(error))
+                self.set_status("{error}", error=error)
                 return
             self.folder.setText(directory)
             self.settings.setValue("project", directory)
@@ -380,7 +447,7 @@ class Window(QMainWindow):
                 for entry in recordings(Path(self.folder.text())):
                     day = entry.folder.parent.name if entry.folder.name == entry.stem else entry.folder.name
                     item = QListWidgetItem(f"{day}   {entry.stamp[:8].replace('-', ':')}    "
-                                           + (entry.title or "Ohne Titel"))
+                                           + (entry.title or tr("Ohne Titel")))
                     item.setData(Qt.ItemDataRole.UserRole, entry)
                     item.setToolTip(str(entry.paths[0].parent))
                     self.history.addItem(item)
@@ -388,7 +455,7 @@ class Window(QMainWindow):
                     if entry == selected:
                         self.history.setCurrentItem(item)
             except (OSError, ValueError) as error:
-                self.status.setText(str(error))
+                self.set_status("{error}", error=error)
         if self.history.currentRow() < 0:
             self.history.setCurrentRow(0)
         if items:
@@ -423,41 +490,41 @@ class Window(QMainWindow):
 
     def import_audio(self):
         filename, _ = QFileDialog.getOpenFileName(
-            self, "Audiodatei öffnen", self.settings.value("transcript/import_dir", self.folder.text()),
-            "Audio (*.flac *.wav *.ogg *.opus *.mp3 *.FLAC *.WAV *.OGG *.OPUS *.MP3);;Alle Dateien (*)")
+            self, tr("Audiodatei öffnen"), self.settings.value("transcript/import_dir", self.folder.text()),
+            tr("Audio (*.flac *.wav *.ogg *.opus *.mp3 *.FLAC *.WAV *.OGG *.OPUS *.MP3);;Alle Dateien (*)"))
         if not filename:
             return
         path = Path(filename)
         if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
-            self.status.setText("Bitte eine vorhandene FLAC-, WAV-, OGG-, MP3- oder Opus-Datei wählen.")
+            self.set_status("Bitte eine vorhandene FLAC-, WAV-, OGG-, MP3- oder Opus-Datei wählen.")
             return
         self.settings.setValue("transcript/import_dir", str(path.parent))
         self.open_transcript(path)
 
     def import_into_project(self):
-        log.info("Projektimport angefordert")
+        log.info(tr("Projektimport angefordert"))
         if not self.folder.text():
-            self.status.setText("Bitte zuerst einen Projektordner wählen.")
+            self.set_status("Bitte zuerst einen Projektordner wählen.")
             return
         filename, _ = QFileDialog.getOpenFileName(
-            self, "Audiodatei ins Projekt importieren",
+            self, tr("Audiodatei ins Projekt importieren"),
             self.settings.value("transcript/import_dir", self.folder.text()),
             "Audio (*.flac *.wav *.ogg *.opus *.mp3 *.FLAC *.WAV *.OGG *.OPUS *.MP3)")
         if not filename:
             return
         source = Path(filename)
         self.settings.setValue("transcript/import_dir", str(source.parent))
-        title, accepted = QInputDialog.getText(self, "Meetingtitel", "Titel für die importierte Aufnahme:",
+        title, accepted = QInputDialog.getText(self, tr("Meetingtitel"), tr("Titel für die importierte Aufnahme:"),
                                                text=source.stem)
         if not accepted:
             return
         try:
             entry = Recording.import_file(self.folder.text(), source, title)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
-            self.status.setText(f"Import fehlgeschlagen: {error}")
+            self.set_status("Import fehlgeschlagen: {error}", error=error)
             return
         self.reload_history(entry)
-        self.status.setText(f"Importiert: {entry.folder.name}")
+        self.set_status("Importiert: {name}", name=entry.folder.name)
 
     def open_selected_transcript(self):
         if self.transcript_dialog and self.transcript_dialog.process:
@@ -466,7 +533,7 @@ class Window(QMainWindow):
             self.open_transcript(recording)
 
     def open_transcript(self, source):
-        log.info("Transkriptfenster angefordert · Projektaufnahme=%s", isinstance(source, Recording))
+        log.info(tr("Transkriptfenster angefordert · Projektaufnahme=%s"), isinstance(source, Recording))
         active = self.transcript_dialog
         if active and (active.source == source or active.process):
             active.showNormal()
@@ -488,7 +555,7 @@ class Window(QMainWindow):
             self.controls()
 
     def show_settings_menu(self):
-        log.info("Einstellungen geöffnet")
+        log.info(tr("Einstellungen geöffnet"))
         dialog = SettingsDialog(self.settings, self, update_window=self)
         if dialog.exec():
             apply_theme(self.settings)
@@ -503,16 +570,16 @@ class Window(QMainWindow):
             self.transcript_dialog.check_models()
 
     def load_sources(self):
-        log.info("Audioquellen werden abgefragt")
+        log.info(tr("Audioquellen werden abgefragt"))
         try:
             mics, outputs, mic, monitor = sources()
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
             self.audio.close_capture()
-            log.warning("Audioquellen nicht verfügbar · %s", type(error).__name__)
-            self.status.setText(f"Audioquellen nicht verfügbar. {error}")
+            log.warning(tr("Audioquellen nicht verfügbar · %s"), type(error).__name__)
+            self.set_status("Audioquellen nicht verfügbar. {error}", error=error)
             self.controls()
             return
-        log.info("Audioquellen gefunden · Mikrofone=%d · Ausgänge=%d", len(mics), len(outputs))
+        log.info(tr("Audioquellen gefunden · Mikrofone=%d · Ausgänge=%d"), len(mics), len(outputs))
         self.mic.populate(mics, mic)
         self.output.populate(outputs, monitor)
         self.preview()
@@ -542,7 +609,7 @@ class Window(QMainWindow):
             self.audio.start_preview(mic, monitor)
         else:
             self.audio.close_capture()
-            self.status.setText("Mikrofon oder Audioausgang fehlt. Bitte Quellen aktualisieren.")
+            self.set_status("Mikrofon oder Audioausgang fehlt. Bitte Quellen aktualisieren.")
         self.controls()
 
     def collect_levels(self, mic, out):
@@ -564,7 +631,7 @@ class Window(QMainWindow):
         for widget in (self.choose, self.title, self.refresh, self.mic.combo, self.output.combo,
                        self.mute_mic, self.mute_output):
             widget.setEnabled(not busy)
-        self.record.setText("Stopp" if busy else "Aufnahme starten")
+        self.record.setText(tr("Stopp") if busy else tr("Aufnahme starten"))
         role = "recordActive" if busy else "record"
         if self.record.objectName() != role:
             self.record.setObjectName(role)
@@ -582,7 +649,7 @@ class Window(QMainWindow):
         editable = not busy and selected is not None and not (working and dialog.source == selected)
         self.rename.setEnabled(editable)
         self.delete_button.setEnabled(editable)
-        self.transcribe_button.setText("Laufenden Auftrag anzeigen" if working else "Anhören / Transkribieren …")
+        self.transcribe_button.setText(tr("Laufenden Auftrag anzeigen") if working else tr("Anhören / Transkribieren …"))
         self.transcribe_button.setEnabled(working or bool(self.selected()))
         self.import_button.setEnabled(not working)
 
@@ -593,7 +660,7 @@ class Window(QMainWindow):
             self.begin(False)
 
     def begin(self, probe):
-        log.info("Aufnahme angefordert · Tonprobe=%s", probe)
+        log.info(tr("Aufnahme angefordert · Tonprobe=%s"), probe)
         self.stop_playback()
         entry = None
         try:
@@ -613,39 +680,42 @@ class Window(QMainWindow):
                 for path in entry.paths:
                     if path.exists() and not path.stat().st_size:
                         path.unlink()
-            self.status.setText(str(error))
+            self.set_status("{error}", error=error)
             self.controls()
             return
         self.session, self.testing = entry, probe
         self.capture_error = ""
         self.clock.setText("00:00:00")
-        self.status.setText("Tonprobe läuft …" if probe else f"Aufnahme läuft in {entry.folder}")
+        if probe:
+            self.set_status("Tonprobe läuft …")
+        else:
+            self.set_status("Aufnahme läuft in {folder}", folder=entry.folder)
         self.controls()
 
     def stop_recording(self):
         self.audio.stop()
-        self.status.setText("Audiodateien werden abgeschlossen …")
+        self.set_status("Audiodateien werden abgeschlossen …")
         self.controls()
 
     def problem(self, message):
         self.capture_error = message
-        self.status.setText(message)
+        self.set_status(message)
         self.controls()
 
     def finished(self, ok, detail):
-        log.log(20 if ok else 40, "Aufnahme abgeschlossen · Erfolg=%s", ok)
+        log.log(20 if ok else 40, tr("Aufnahme abgeschlossen · Erfolg=%s"), ok)
         entry, self.session = self.session, None
         valid = ok and all(p.is_file() and p.stat().st_size for p in entry.paths)
         if valid and self.testing:
             self.probe_paths = entry.paths
-            message = "Tonprobe bereit. Beide Spuren lassen sich einzeln anhören."
+            message, values = "Tonprobe bereit. Beide Spuren lassen sich einzeln anhören.", {}
         elif valid:
-            message = f"Gespeichert in {entry.folder}"
+            message, values = "Gespeichert in {folder}", {"folder": entry.folder}
         else:
-            message = f"Aufnahme unvollständig. {detail or entry.folder}"
+            message, values = "Aufnahme unvollständig. {detail}", {"detail": detail or entry.folder}
         if not self.testing:
             self.reload_history(entry)
-        self.status.setText(" ".join(filter(None, (self.capture_error, message))))
+        self.set_status(message, prefix=self.capture_error, **values)
         self.controls()
         if self.closing:
             self.close()
@@ -662,21 +732,21 @@ class Window(QMainWindow):
     def play(self, path):
         self.stop_playback()
         self.player.start("ffplay", ["-loglevel", "error", "-nodisp", "-autoexit", str(path)])
-        self.status.setText(f"Wiedergabe · {path.name}")
+        self.set_status("Wiedergabe · {name}", name=path.name)
         self.controls()
 
     def playback_finished(self, code, state):
-        log.info("Wiedergabe beendet · Exit=%d · Status=%s", code, state.name)
+        log.info(tr("Wiedergabe beendet · Exit=%d · Status=%s"), code, state.name)
         if code and state == QProcess.ExitStatus.NormalExit:
-            self.status.setText(bytes(self.player.readAllStandardError()).decode(errors="replace"))
+            self.set_status("{error}", error=bytes(self.player.readAllStandardError()).decode(errors="replace"))
         else:
-            self.status.setText("Wiedergabe beendet.")
+            self.set_status("Wiedergabe beendet.")
         self.controls()
 
     def rename_recording(self):
         entry = self.selected()
         if entry:
-            title, accepted = QInputDialog.getText(self, "Aufnahme umbenennen", "Meetingtitel", text=entry.title)
+            title, accepted = QInputDialog.getText(self, tr("Aufnahme umbenennen"), tr("Meetingtitel"), text=entry.title)
             if accepted:
                 self.stop_playback()
                 try:
@@ -685,7 +755,7 @@ class Window(QMainWindow):
                         self.transcript_dialog.close()
                     self.reload_history(renamed)
                 except OSError as error:
-                    self.status.setText(f"Umbenennen fehlgeschlagen. {error}")
+                    self.set_status("Umbenennen fehlgeschlagen. {error}", error=error)
 
     def delete_recording(self):
         entry = self.selected()
@@ -694,18 +764,18 @@ class Window(QMainWindow):
         project = Path(self.folder.text())
         dialog = self.transcript_dialog
         if dialog and dialog.source == entry and (dialog.process or dialog.file_tasks):
-            self.status.setText("Bitte warten, bis der Auftrag für diese Aufnahme beendet ist.")
+            self.set_status("Bitte warten, bis der Auftrag für diese Aufnahme beendet ist.")
             return
 
         confirmation = QMessageBox(self)
-        confirmation.setWindowTitle("Aufnahme endgültig löschen?")
+        confirmation.setWindowTitle(tr("Aufnahme endgültig löschen?"))
         confirmation.setTextFormat(Qt.TextFormat.PlainText)
-        confirmation.setText(f"„{entry.stem}“ endgültig löschen?")
-        details = ("Der gesamte Aufnahmeordner mit Audiospuren, Transkripten und Exporten wird gelöscht."
+        confirmation.setText(tr("„{name}“ endgültig löschen?", name=entry.stem))
+        details = (tr("Der gesamte Aufnahmeordner mit Audiospuren, Transkripten und Exporten wird gelöscht.")
                    if entry.folder.name == entry.stem else
-                   "Die Audiospuren und zugehörigen Transkriptdateien werden gelöscht.")
+                   tr("Die Audiospuren und zugehörigen Transkriptdateien werden gelöscht."))
         confirmation.setInformativeText(details)
-        delete = confirmation.addButton("Endgültig löschen", QMessageBox.ButtonRole.DestructiveRole)
+        delete = confirmation.addButton(tr("Endgültig löschen"), QMessageBox.ButtonRole.DestructiveRole)
         cancel = confirmation.addButton(QMessageBox.StandardButton.Cancel)
         confirmation.setDefaultButton(cancel)
         confirmation.setEscapeButton(cancel)
@@ -719,13 +789,13 @@ class Window(QMainWindow):
         try:
             entry.delete(project)
         except (OSError, ValueError) as error:
-            log.error("Aufnahme löschen fehlgeschlagen · %s", type(error).__name__)
+            log.error(tr("Aufnahme löschen fehlgeschlagen · %s"), type(error).__name__)
             self.reload_history()
-            self.status.setText(f"Löschen fehlgeschlagen. {error}")
+            self.set_status("Löschen fehlgeschlagen. {error}", error=error)
             return
         self.reload_history()
-        log.info("Aufnahme gelöscht")
-        self.status.setText(f"Aufnahme gelöscht · {entry.stem}")
+        log.info(tr("Aufnahme gelöscht"))
+        self.set_status("Aufnahme gelöscht · {name}", name=entry.stem)
 
     def closeEvent(self, event):
         if self.startup_check:
@@ -763,30 +833,32 @@ class Window(QMainWindow):
 
 
 def main():
-    session_log.start(VERSION)
     app = QApplication(sys.argv)
     app.setApplicationName("meeting2txt")
     app.setDesktopFileName("io.github.g3orgs.meeting2txt")
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("meeting2txt.svg"))))
     app.setStyle("Fusion")
     app.setFont(QFont("Noto Sans", 10))
-    apply_theme(QSettings("meeting2txt", "recorder"), app)
+    settings = QSettings("meeting2txt", "recorder")
+    set_language(settings.value("language", "de"))
+    session_log.start(VERSION)
+    apply_theme(settings, app)
     missing = [cmd for cmd in ("ffmpeg", "ffplay", "pactl") if not shutil.which(cmd)]
     if missing:
-        log.error("Start nicht möglich · fehlende Programme=%s", ", ".join(missing))
-        QMessageBox.critical(None, "meeting2txt", "Bitte installieren: " + ", ".join(missing))
+        log.error(tr("Start nicht möglich · fehlende Programme=%s"), ", ".join(missing))
+        QMessageBox.critical(None, "meeting2txt", tr("Bitte installieren: {programs}", programs=", ".join(missing)))
         return 1
     window = Window()
     window.show()
     QTimer.singleShot(0, window.check_for_update)
-    log.info("Hauptfenster bereit · Ereignisschleife startet")
+    log.info(tr("Hauptfenster bereit · Ereignisschleife startet"))
     result = app.exec()
-    log.info("Ereignisschleife beendet · Exit=%d", result)
+    log.info(tr("Ereignisschleife beendet · Exit=%d"), result)
     if window.pending_update:
-        log.info("Updateinstallation wird gestartet")
+        log.info(tr("Updateinstallation wird gestartet"))
         started, _ = QProcess.startDetached(*window.pending_update)
         if not started:
-            QMessageBox.critical(None, "Update fehlgeschlagen", "Das Terminal konnte nicht gestartet werden.")
+            QMessageBox.critical(None, tr("Update fehlgeschlagen"), tr("Das Terminal konnte nicht gestartet werden."))
             return 1
     return result
 

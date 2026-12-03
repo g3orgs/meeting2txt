@@ -5,6 +5,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from i18n import WorkerMessage
+
 
 def trace(stage, paths):
     trace_dir = Path(os.environ['M2T_QA_DIR'])
@@ -23,7 +25,7 @@ def wait_for_release(path):
 
 def transcribe(paths, progress, *, preview=None, percent=None):
     fixture = trace('asr', paths)
-    progress('Sprache wird erkannt.')
+    progress(WorkerMessage('{track} · Sprache erkennen', track=WorkerMessage('Mikrofon')))
     if percent:
         percent('Spracherkennung', 0)
     for path in paths:
@@ -51,7 +53,7 @@ def transcribe(paths, progress, *, preview=None, percent=None):
 
 def diarize(paths, segments, progress, *, percent=None):
     fixture = trace('diar', paths)
-    progress('Basistranskript gespeichert. Sprecherzuordnung läuft …')
+    progress(WorkerMessage('Basistranskript gespeichert. Sprecherzuordnung läuft …'))
     if percent:
         percent('Sprecher erkennen', 45)
     wait_for_release(fixture / 'pause_diar')

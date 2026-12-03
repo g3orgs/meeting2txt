@@ -1,0 +1,101 @@
+  %s● Modellcaches können auch von anderen Programmen genutzt werden.%s	  %s● Other applications may also use these model caches.%s
+  %s● Projektordner mit Aufnahmen und Transkripten werden nicht gelöscht.%s	  %s● Project folders with recordings and transcripts are kept.%s
+  %s●%s %s entfernt.	  %s●%s Removed %s.
+  %s●%s Startlink entfernt.	  %s●%s Launcher link removed.
+  --check    installierte Version und Laufzeitumgebungen prüfen	  --check    verify the installed version and runtime environments
+  --dry-run      nur anzeigen, was gelöscht würde	  --dry-run      preview what would be removed
+  --dry-run  geplante Schritte anzeigen	  --dry-run  show the planned steps
+  --keep-models  gemeinsam genutzte Modellcaches behalten	  --keep-models  retain shared model caches
+  --version  Version dieses Installationspakets anzeigen	  --version  show the version of this installation package
+  --yes          Bestätigungsfrage überspringen	  --yes          skip the confirmation prompt
+  Erneuter Versuch: bash %q	  To retry: bash %q
+  Kein python3-Befehl gefunden.	  No python3 command found.
+  Letzte Meldungen aus %s:	  Latest messages from %s:
+  ● Startlink: %s	  ● Launcher link: %s
+%s nicht lesbar. Paketversion: %s.	Could not read %s. Package version: %s.
+%s: %s. Paketversion: %s.	%s: %s. Package version: %s.
+%sDeinstallation abgeschlossen.%s	%sUninstall complete.%s
+Abgebrochen.	Cancelled.
+Auch die automatische Installation von Python 3.12 ist fehlgeschlagen.	Automatic installation of Python 3.12 also failed.
+Audio und Python prüfen	Check audio and Python
+Audiositzung derzeit nicht erreichbar; nach der Anmeldung prüfen.	Audio session unavailable. Check again after signing in.
+Audiositzung erreichbar	Audio session available
+Aufruf: bash install.sh [--check | --dry-run | --version]	Usage: bash install.sh [--check | --dry-run | --version]
+Aufruf: bash uninstall.sh [--dry-run] [--keep-models] [--yes]	Usage: bash uninstall.sh [--dry-run] [--keep-models] [--yes]
+Ausführliche Meldungen: %s	Detailed log: %s
+Beim ersten Start können die Basismodelle heruntergeladen werden.	You can download the base models on first launch.
+Bereinigungsmodell	Text processing model
+Bereinigungsmodell im gewählten Cache	Text processing model in the selected cache
+Bitte als normaler Benutzer starten; nur Systempakete benötigen sudo.	Run as a regular user. Only system packages require sudo.
+Bitte python3, venv, ffmpeg, ffplay, ffprobe und pactl mit dem Paketmanager installieren.	Install python3, venv, ffmpeg, ffplay, ffprobe and pactl with the package manager.
+DEINSTALLIEREN	UNINSTALL
+Das FFmpeg-Paket dieser Distribution enthält weiterhin nicht alle benötigten Funktionen.	The FFmpeg package for this distribution still lacks required features.
+Das passende FFmpeg-Paket wird nachinstalliert. Dafür kann sudo fragen.	Installing the required FFmpeg package. You may be prompted for sudo.
+Das verwaltete Python 3.12 wurde nicht gefunden.	The managed Python 3.12 installation could not be found.
+Desktop-Menüeintrag	Desktop menu entry
+Desktop-Menüeintrag konnte nicht angelegt werden.	Could not create the desktop menu entry.
+Deutsches Zeitstempelmodell	German timestamp alignment model
+Dieser Installer unterstützt zunächst Linux auf x86_64.	This installer currently supports x86_64 Linux.
+Ein passendes Python wird über den Paketmanager gesucht. Dafür kann sudo fragen.	Checking the package manager for a suitable Python. You may be prompted for sudo.
+Eine Einrichtung läuft bereits.	Installation is already in progress.
+Ergänze Programmressourcen aus dem GitHub-Release v%s.	Retrieving application resources from GitHub release v%s.
+FEHLER	ERROR
+FEHLER · %s fehlgeschlagen.	ERROR · %s failed.
+FFmpeg benötigt PulseAudio-Eingabe (libpulse).	FFmpeg requires PulseAudio input (libpulse).
+FFmpeg benötigt den Encoder %s.	FFmpeg requires the %s encoder.
+FFmpeg konnte die Eingabegeräte nicht auflisten: %s	FFmpeg could not list input devices: %s
+FFmpeg konnte die Encoder nicht auflisten: %s	FFmpeg could not list encoders: %s
+FFmpeg-Formate und PulseAudio-Eingabe	FFmpeg formats and PulseAudio input
+Fehlende Systempakete werden installiert. Dafür kann sudo fragen.	Installing missing system packages. You may be prompted for sudo.
+Fehlende Systemprogramme: %s	Missing system tools: %s
+Für die automatische Python-Installation wird curl oder wget benötigt.	Automatic Python installation requires curl or wget.
+Für diese Distribution ist keine automatische FFmpeg-Reparatur bekannt.	Automatic FFmpeg repair is unavailable for this distribution.
+GUI-Umgebung fehlt: %s	GUI environment missing: %s
+Gefundene Interpreter im PATH:	Interpreters found in PATH:
+Globale Einstellungen	Application settings
+Globale Python-Pakete werden für %s ausgeblendet.	Hiding global Python packages for %s.
+HINWEIS	NOTE
+Installierte Version	Installed version
+Installierte Version: %s	Installed version: %s
+Kein geeignetes Python gefunden (benötigt: 3.10 bis 3.13).	No suitable Python found (requires 3.10 through 3.13).
+Modellprüfung fehlt: %s	Model check missing: %s
+Ohne Terminal bitte --yes angeben oder --dry-run verwenden.	Without a terminal, use --yes or --dry-run.
+OpenAI API-Schlüssel	OpenAI API key
+Paketversion fehlt oder ist ungültig. Bitte das vollständige Projektarchiv entpacken.	Missing or invalid package version. Extract the complete project archive.
+Programm, Umgebungen und Installationsprotokoll	Application, environments and installation log
+Programmdateien vorbereiten	Prepare application files
+PySide6 installieren	Install PySide6
+PySide6-Oberfläche	PySide6 interface
+PyTorch CPU installieren	Install CPU PyTorch
+Python 3.12 wird im Benutzerverzeichnis installiert; das System-Python bleibt unverändert.	Installing Python 3.12 in your user directory. The system Python is kept as is.
+Python-Umgebungen erstellen	Create Python environments
+Python-venv fehlt; Systempakete werden ergänzt.	Python venv is missing. Installing system packages.
+Sprechererkennung ist optional; kein Token wird abgefragt.	Speaker identification is optional. No token is requested here.
+Start fehlgeschlagen: %s	Failed to start: %s
+Start und Diagnose	Launcher and diagnostics
+Startbefehl %s	Launcher %s
+Startbefehl fehlt: %s	Launcher missing: %s
+Startdatei %s existiert bereits; sie wird nicht überschrieben.	A file already exists at %s. Leaving it in place.
+Startlink %s gehört zu einem anderen Programm.	The launcher link %s belongs to a different application.
+Systemprogramme	System tools
+Systemprogramme prüfen	Check system tools
+Vorbereitete Version	Staged version
+Vorherige Programmdateien liegen unter %s.	Previous application files are in %s.
+Vorschau abgeschlossen; es wurde nichts gelöscht.	Preview complete. No files were removed.
+Whisper-small-Modell	Whisper small model
+Whisper-small-Modell im gewählten Cache	Whisper small model in the selected cache
+WhisperX installieren	Install WhisperX
+WhisperX-Laufzeitumgebung	WhisperX runtime
+WhisperX-Umgebung fehlt: %s	WhisperX environment missing: %s
+Ziel: %s	Destination: %s
+Zum Löschen %s eingeben:	Type %s to remove the listed files:
+Zur Prüfung auf dieser VM: command -v python3; python3 --version; cat /etc/os-release	To check this VM, run: command -v python3; python3 --version; cat /etc/os-release
+\n%sFertig. meeting2txt %s.%s Start: %s	\n%sDone. meeting2txt %s.%s Launch: %s
+\n%smeeting2txt %s · Einrichtung%s	\n%smeeting2txt %s · Setup%s
+\n%smeeting2txt · Deinstallation%s	\n%smeeting2txt · Uninstall%s
+\n[%s] meeting2txt %s · Installation gestartet; Quelle: %s	\n[%s] meeting2txt %s · Installation started. Source: %s
+fehlt	missing
+install.sh muss aus dem vollständigen Projektarchiv gestartet werden.	Run install.sh from the complete project archive.
+pyannote-Sprechermodell	pyannote speaker model
+pyannote-Sprechermodell im gewählten Cache	pyannote speaker model in the selected cache
+unbekannt	unknown

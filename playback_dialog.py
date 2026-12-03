@@ -2,6 +2,7 @@
 import re
 import tempfile
 import wave
+from i18n import tr
 from session_log import component
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -24,10 +25,10 @@ def playback_transcript(recording):
         speakers = None
     if speakers:
         try:
-            return apply_names(speakers, load_assignments(files))
+            return apply_names(speakers, load_assignments(files), localize=True)
         except (OSError, ValueError):
-            return speakers
-    return load_result(files, paths) or []
+            return apply_names(speakers, {}, localize=True)
+    return apply_names(load_result(files, paths) or [], {}, localize=True)
 
 
 log = component("wiedergabe")
@@ -70,6 +71,8 @@ class PlaybackControls(QWidget):
     def __init__(self, paths, track_names, parent=None, *, standalone=False):
         super().__init__(parent)
         self.paths = paths
+        self.track_names = track_names
+        self.status_message = ("", {})
         self.temp = tempfile.TemporaryDirectory(prefix="meeting2txt-play-")
         self.audio_path = Path(self.temp.name) / "wiedergabe.wav"
         self.duration = self.position = 0
@@ -83,8 +86,8 @@ class PlaybackControls(QWidget):
         layout.addWidget(self.status)
         tracks = QHBoxLayout()
         self.tracks = []
-        for track in track_names:
-            checkbox = QCheckBox(track)
+        for _ in self.track_names:
+            checkbox = QCheckBox()
             checkbox.setChecked(True)
             checkbox.toggled.connect(self.change_tracks)
             self.tracks.append(checkbox)
@@ -94,28 +97,27 @@ class PlaybackControls(QWidget):
         self.slider = SeekSlider(Qt.Orientation.Horizontal)
         self.slider.setObjectName("playbackSeek")
         self.slider.setSingleStep(15000)
-        self.slider.setAccessibleName("Wiedergabeposition")
         self.slider.setEnabled(False)
         self.slider.valueChanged.connect(self.seek)
         self.slider.sliderReleased.connect(lambda: self.seek(self.slider.value()))
         layout.addWidget(self.slider)
         row = QHBoxLayout()
-        self.toggle = CyberButton("Abspielen")
+        self.toggle = CyberButton()
         self.toggle.clicked.connect(self.toggle_playback)
         row.addWidget(self.toggle)
         row.addStretch()
         self.clock = QLabel("00:00 / 00:00")
         row.addWidget(self.clock)
         layout.addLayout(row)
-        self.stop_button = CyberButton("Stopp")
+        self.stop_button = CyberButton()
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.reset_playback)
         row.insertWidget(1, self.stop_button)
+        self.transcript_button = None
         if standalone:
-            transcript_button = CyberButton("Transscript")
-            transcript_button.setToolTip("Zum Transkriptfenster dieser Aufnahme wechseln")
-            transcript_button.clicked.connect(self.transcript_requested)
-            row.insertWidget(2, transcript_button)
+            self.transcript_button = CyberButton()
+            self.transcript_button.clicked.connect(self.transcript_requested)
+            row.insertWidget(2, self.transcript_button)
         self.subtitle = QLabel()
         self.subtitle.setTextFormat(Qt.TextFormat.PlainText)
         self.subtitle.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse |
@@ -125,10 +127,10 @@ class PlaybackControls(QWidget):
         self.subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.subtitle.hide()
         layout.addWidget(self.subtitle)
-        hint = QLabel("← / →  15 Sek. springen   ·   Leertaste  Play/Pause")
-        hint.setObjectName("subtle")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        self.hint = QLabel()
+        self.hint.setObjectName("subtle")
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
         for key, action in ((Qt.Key.Key_Left, lambda: self.skip(-15000)),
                             (Qt.Key.Key_Right, lambda: self.skip(15000)),
                             (Qt.Key.Key_Space, self.toggle_playback)):
@@ -144,10 +146,28 @@ class PlaybackControls(QWidget):
         self.encoder = QProcess(self)
         self.encoder.finished.connect(self.prepared)
         self.encoder.errorOccurred.connect(self.process_error)
+        self.retranslate_ui()
+
+    def retranslate_ui(self):
+        for checkbox, track in zip(self.tracks, self.track_names):
+            checkbox.setText(tr(track))
+        self.slider.setAccessibleName(tr("Wiedergabeposition"))
+        self.toggle.setText(tr("Pause") if self.is_playing() else tr("Abspielen"))
+        self.stop_button.setText(tr("Stopp"))
+        if self.transcript_button:
+            self.transcript_button.setText(tr("Transkript"))
+            self.transcript_button.setToolTip(tr("Zum Transkriptfenster dieser Aufnahme wechseln"))
+        self.hint.setText(tr("← / →  15 Sek. springen   ·   Leertaste  Play/Pause"))
+        template, values = self.status_message
+        self.set_status(template, **values)
+
+    def set_status(self, template, **values):
+        self.status_message = template, values
+        self.status.setText(tr(template, **values))
 
     def prepare(self):
-        log.info("Audiomix wird vorbereitet")
-        self.status.setText("Wiedergabe wird vorbereitet …")
+        log.info(tr("Audiomix wird vorbereitet"))
+        self.set_status("Wiedergabe wird vorbereitet …")
         self.toggle.setEnabled(False)
         args = ["-nostdin", "-loglevel", "error", "-y"]
         for path in self.paths:
@@ -161,22 +181,22 @@ class PlaybackControls(QWidget):
         self.encoder.start("ffmpeg", [*args, "-vn", "-c:a", "pcm_s16le", str(self.audio_path)])
 
     def prepared(self, code, _status):
-        log.info("Audiomix beendet · Exit=%d", code)
+        log.info(tr("Audiomix beendet · Exit=%d"), code)
         self.toggle.setEnabled(True)
         if code:
-            self.status.setText("Wiedergabe konnte nicht vorbereitet werden.")
+            self.set_status("Wiedergabe konnte nicht vorbereitet werden.")
             return
         try:
             with wave.open(str(self.audio_path), "rb") as source:
                 self.duration = round(1000 * source.getnframes() / source.getframerate())
         except (OSError, EOFError, wave.Error) as error:
-            self.status.setText(f"Wiedergabe konnte nicht geöffnet werden: {error}")
+            self.set_status("Wiedergabe konnte nicht geöffnet werden: {error}", error=error)
             return
         self.slider.setRange(0, self.duration)
         self.slider.setEnabled(bool(self.duration))
         self.stop_button.setEnabled(bool(self.duration))
         if not self.duration:
-            self.status.setText("Die Aufnahme ist leer.")
+            self.set_status("Die Aufnahme ist leer.")
             return
         self.change_tracks()
         if self.toggle.isEnabled():
@@ -190,7 +210,7 @@ class PlaybackControls(QWidget):
         self.show_subtitle(self.position)
         self.position_changed.emit(self.position)
         if self.encoder.state() == QProcess.ProcessState.NotRunning:
-            self.status.setText("" if enabled else "Wähle mindestens eine Tonspur.")
+            self.set_status("" if enabled else "Wähle mindestens eine Tonspur.")
         if enabled and playing and self.position < self.duration:
             self.play()
 
@@ -253,7 +273,7 @@ class PlaybackControls(QWidget):
             self.play()
 
     def play(self):
-        log.info("Wiedergabe angefordert")
+        log.info(tr("Wiedergabe angefordert"))
         self.progress = b""
         self.play_start = self.position
         args = ["-loglevel", "error", "-stats", "-nodisp", "-autoexit",
@@ -263,7 +283,7 @@ class PlaybackControls(QWidget):
             mix = "+".join(channels)
             args.extend(["-af", f"pan=mono|c0<{mix}"])
         self.player.start("ffplay", [*args, str(self.audio_path)])
-        self.toggle.setText("Pause")
+        self.toggle.setText(tr("Pause"))
 
     def read_progress(self):
         self.progress += bytes(self.player.readAllStandardError())
@@ -278,18 +298,18 @@ class PlaybackControls(QWidget):
                 break
 
     def playback_finished(self, code, status):
-        log.info("Player beendet · Exit=%d · Status=%s", code, status.name)
-        self.toggle.setText("Abspielen")
+        log.info(tr("Player beendet · Exit=%d · Status=%s"), code, status.name)
+        self.toggle.setText(tr("Abspielen"))
         if status == QProcess.ExitStatus.NormalExit:
             if code:
-                self.status.setText("Audioausgabe fehlgeschlagen.")
+                self.set_status("Audioausgabe fehlgeschlagen.")
             else:
                 self.set_position(self.duration)
 
     def process_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
-            self.status.setText("Wiedergabe konnte nicht gestartet werden.")
-            self.toggle.setText("Abspielen")
+            self.set_status("Wiedergabe konnte nicht gestartet werden.")
+            self.toggle.setText(tr("Abspielen"))
             self.toggle.setEnabled(any(track.isChecked() for track in self.tracks))
 
     def stop(self):
@@ -313,7 +333,7 @@ class PlaybackControls(QWidget):
 class PlaybackDialog(QDialog):
     def __init__(self, recording, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(recording.title or "Aufnahme anhören")
+        self.setWindowTitle(recording.title or tr("Aufnahme anhören"))
         self.resize(500, 140)
         layout = QVBoxLayout(self)
         names = ["Mikrofon" if track == "Mikro" else "Gesprächston" for track in recording.tracks]

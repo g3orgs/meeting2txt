@@ -4,6 +4,8 @@ import pty
 import fcntl
 import subprocess
 import struct
+import sys
+import tarfile
 import tempfile
 import termios
 import unittest
@@ -19,6 +21,7 @@ class InstallerTest(unittest.TestCase):
         readme = INSTALLER.with_name("README.md").read_text(encoding="utf-8")
         versions = [line for line in readme.splitlines() if line.startswith("**Aktuelle Version:")]
         self.assertEqual(versions, [f"**Aktuelle Version: {VERSION}**"])
+        self.assertIn(f"**Current version: {VERSION}**", readme.splitlines())
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="meeting2txt-install-")
@@ -30,12 +33,14 @@ class InstallerTest(unittest.TestCase):
         self.home.mkdir()
         self.data = self.root / "data"
         self.env = {**os.environ, "HOME": str(self.home), "XDG_DATA_HOME": str(self.data),
-                    "PATH": f"{self.bin}:/usr/bin:/bin", "NO_COLOR": "1"}
+                    "PATH": f"{self.bin}:/usr/bin:/bin", "NO_COLOR": "1",
+                    "XDG_CONFIG_HOME": str(self.home / ".config"), "MEETING2TXT_LANGUAGE": "de"}
 
         python = self.bin / "python3.13"
         python.write_text("""#!/bin/sh
 [ -z "${PYTHONPATH:-}${PYTHONHOME:-}${PYTHONUSERBASE:-}" ] &&
     [ "${PYTHONNOUSERSITE:-}" = 1 ] || exit 43
+if [ "$1" = - ]; then exec "$M2T_REAL_PYTHON" "$@"; fi
 if [ "$1" = -c ]; then [ "${M2T_FAKE_OLD_PYTHON:-}" != 1 ]; exit; fi
 if [ "$1" = --version ]; then
     if [ "${M2T_FAKE_OLD_PYTHON:-}" = 1 ]; then echo 'Python 3.9.0'; else echo 'Python 3.12.0'; fi
@@ -113,9 +118,10 @@ exit 0
         self.assertIn("Audio und Python prüfen", log)
         self.assertTrue((self.data / "meeting2txt/app/install.sh").exists())
         self.assertTrue((self.data / "meeting2txt/app/ANLEITUNG.md").exists())
-        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "MANUAL.en.md",
+                     "cli_i18n.sh", "i18n.py", "docs/main-window-en.png", "locales/en/settings.json"):
             self.assertEqual((self.data / "meeting2txt/app" / name).read_bytes(),
-                             INSTALLER.with_name(name).read_bytes())
+                             (INSTALLER.parent / name).read_bytes())
         self.assertTrue(os.access(self.data / "meeting2txt/app/install.sh", os.X_OK))
         self.assertTrue(os.access(self.data / "meeting2txt/app/uninstall.sh", os.X_OK))
         self.assertTrue((self.home / ".local/bin/meeting2txt").is_symlink())
@@ -124,6 +130,24 @@ exit 0
         self.assertIn("OK · WhisperX-Laufzeitumgebung", check.stdout)
         self.assertIn(f"OK · Installierte Version: {VERSION}", check.stdout)
         self.assertNotIn("\x1b[", result.stdout)
+
+    def test_english_progress_checks_and_language_precedence(self):
+        self.env.pop("MEETING2TXT_LANGUAGE")
+        self.env["LC_ALL"] = "C"
+        config = Path(self.env["XDG_CONFIG_HOME"]) / "meeting2txt/recorder.conf"
+        config.parent.mkdir(parents=True)
+        config.write_text("[General]\nlanguage=en\n")
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("[1/8] ● OK · Check system tools", result.stdout)
+        self.assertIn("[8/8] ● OK · Launcher and diagnostics", result.stdout)
+        self.assertIn("Done.", result.stdout)
+        self.assertIn("Installation started", (self.data / "meeting2txt/install.log").read_text())
+        check = self.run_installer("--check")
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn("OK · WhisperX runtime", check.stdout)
+        self.env["MEETING2TXT_LANGUAGE"] = "de"
+        self.assertIn("Systemprogramme prüfen", self.run_installer("--dry-run").stdout)
 
     def test_version_and_mismatched_installation(self):
         version = self.run_installer("--version")
@@ -221,27 +245,30 @@ exit 0
 
         source = self.root / "legacy-update"
         source.mkdir()
-        for pattern in ("*.py", "*.svg", "*.sh", "requirements.txt", "ANLEITUNG.md"):
+        # Pre-4.0.19 updaters extracted only these files and skipped subdirectories.
+        for pattern in ("*.py", "*.svg", "install.sh", "start.sh", "uninstall.sh", "requirements.txt", "ANLEITUNG.md"):
             for file in INSTALLER.parent.glob(pattern):
                 copyfile(file, source / file.name)
-        self.env["M2T_LICENSE_FIXTURE"] = str(INSTALLER.parent)
+        archive = self.root / "release.tar.gz"
+        with tarfile.open(archive, "w:gz") as release:
+            for name in ("locales", "docs", "cli_i18n.sh", "LICENSE", "THIRD_PARTY_NOTICES.md",
+                         "MANUAL.en.md", "README.md", "ANLEITUNG.md", "speaker_names.py"):
+                release.add(INSTALLER.with_name(name), arcname=f"meeting2txt-{VERSION}/{name}")
+        self.env.update(M2T_FIXTURE=str(archive), M2T_REAL_PYTHON=sys.executable)
         curl = self.bin / "curl"
-        curl.write_text("""#!/bin/sh
-[ "$1" = -fLSs ] && [ "$5" = -o ] || exit 44
-case "$4" in
-    https://raw.githubusercontent.com/g3orgs/meeting2txt/*/LICENSE|\
-    https://raw.githubusercontent.com/g3orgs/meeting2txt/*/THIRD_PARTY_NOTICES.md)
-        cp "$M2T_LICENSE_FIXTURE/${4##*/}" "$6" ;;
-    *) exit 44 ;;
-esac
+        expected = f"https://github.com/g3orgs/meeting2txt/releases/download/v{VERSION}/meeting2txt-{VERSION}.tar.gz"
+        curl.write_text(f"""#!/bin/sh
+[ "$4" = "{expected}" ] && [ "$5" = -o ] || exit 44
+cp "$M2T_FIXTURE" "$6"
 """)
         curl.chmod(0o755)
         result = subprocess.run(["bash", str(source / "install.sh")], env=self.env,
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "MANUAL.en.md",
+                     "cli_i18n.sh", "i18n.py", "docs/main-window-en.png", "locales/en/settings.json"):
             self.assertEqual((self.data / "meeting2txt/app" / name).read_bytes(),
-                             INSTALLER.with_name(name).read_bytes())
+                             (INSTALLER.parent / name).read_bytes())
 
     def test_failed_activation_restores_previous_application(self):
         result = self.run_installer()

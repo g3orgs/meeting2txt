@@ -15,6 +15,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 import uuid
 
+from i18n import WorkerMessage
+
 
 @dataclass(frozen=True)
 class TranscriptFiles:
@@ -124,7 +126,7 @@ def _hash_file(path, key):
             checksum.update(block)
     # Cache only a consistent read. Large audio is hashed outside directory locks.
     if _stat_key(path.stat()) != key:
-        raise InterruptedError("Die Audioquelle wurde während der Prüfung geändert.")
+        raise InterruptedError(WorkerMessage("Die Audioquelle wurde während der Prüfung geändert."))
     return checksum.hexdigest()
 
 
@@ -147,7 +149,7 @@ def _signature(path, known=None, *, refresh=False, verify_changes=False):
             except InterruptedError:
                 continue
         return _Signature(stat.st_size, stat.st_mtime_ns, stat.st_ino, checksum, stat.st_ctime_ns)
-    raise RuntimeError("Die Audioquelle ändert sich noch. Bitte erneut versuchen.")
+    raise RuntimeError(WorkerMessage("Die Audioquelle ändert sich noch. Bitte erneut versuchen."))
 
 
 def source_fingerprint(paths, *, refresh=False):
@@ -164,7 +166,7 @@ def _source_transaction(files, paths, known, *, refresh=False, verify_changes=Fa
             if all(s.same_stat(Path(p).stat()) for s, p in zip(signature, paths)):
                 yield signature
                 return
-    raise RuntimeError("Die Audioquelle ändert sich noch. Bitte erneut versuchen.")
+    raise RuntimeError(WorkerMessage("Die Audioquelle ändert sich noch. Bitte erneut versuchen."))
 
 
 def _number(value):
@@ -173,26 +175,26 @@ def _number(value):
 
 def _validate(segments, track_count):
     if not isinstance(segments, list):
-        raise ValueError("Die Segmentliste fehlt.")
+        raise ValueError(WorkerMessage("Die Segmentliste fehlt."))
     for part in segments:
         if not isinstance(part, dict):
-            raise ValueError("Ungültiges Transkriptsegment.")
+            raise ValueError(WorkerMessage("Ungültiges Transkriptsegment."))
         start, end = part.get("start"), part.get("end")
         if not (_number(start) and _number(end) and 0 <= start <= end):
-            raise ValueError("Ungültige Segmentzeiten.")
+            raise ValueError(WorkerMessage("Ungültige Segmentzeiten."))
         track = part.get("track")
         if type(track) is not int or not 0 <= track < track_count:
-            raise ValueError("Unbekannte Audiospur im Transkript.")
+            raise ValueError(WorkerMessage("Unbekannte Audiospur im Transkript."))
         if not isinstance(part.get("text"), str) or not isinstance(part.get("speaker"), str):
-            raise ValueError("Text oder Sprecherlabel fehlt.")
+            raise ValueError(WorkerMessage("Text oder Sprecherlabel fehlt."))
         words = part.get("words")
         if not isinstance(words, list):
-            raise ValueError("Die Wortliste fehlt.")
+            raise ValueError(WorkerMessage("Die Wortliste fehlt."))
         for word in words:
             if not isinstance(word, dict) or not isinstance(word.get("word"), str):
-                raise ValueError("Ungültiger Eintrag in der Wortliste.")
+                raise ValueError(WorkerMessage("Ungültiger Eintrag in der Wortliste."))
             if any(word.get(k) is not None and not _number(word[k]) for k in ("start", "end")):
-                raise ValueError("Ungültige Wortzeiten.")
+                raise ValueError(WorkerMessage("Ungültige Wortzeiten."))
 
 
 def _milliseconds(value):
@@ -236,13 +238,13 @@ def read_srt(path):
             segments.append({"start": start, "end": end, "text": body,
                              "speaker": "", "track": 0, "words": []})
     if not segments:
-        raise ValueError(f"Keine lesbaren Untertitel in {Path(path).name}.")
+        raise ValueError(WorkerMessage("Keine lesbaren Untertitel in {file}.", file=Path(path).name))
     return segments
 
 
 def render_result(segments, fmt):
     if fmt not in ("txt", "srt", "vtt", "audacity"):
-        raise ValueError(f"Unbekanntes Exportformat: {fmt}")
+        raise ValueError(WorkerMessage("Unbekanntes Exportformat: {fmt}", fmt=fmt))
     rows = []
     for part in sorted(segments, key=lambda s: (s["start"], s["track"])):
         text = " ".join(part["text"].split())
@@ -274,7 +276,7 @@ def _digest(data):
 def _atomic_write(path, data, *, overwrite):
     """Publish complete bytes in the destination directory, including on SMB."""
     if path.is_symlink():
-        raise FileExistsError(f"Das Ziel ist ein symbolischer Link: {path}")
+        raise FileExistsError(WorkerMessage("Das Ziel ist ein symbolischer Link: {path}", path=path))
     with NamedTemporaryFile(dir=path.parent, prefix=".meeting2txt-", suffix=".tmp",
                             delete=False) as handle:
         temporary = Path(handle.name)
@@ -325,7 +327,7 @@ def _finish_publication(path, document):
 def _document(files, speakers):
     path, _ = files.pair(speakers)
     if path.is_symlink():
-        raise FileExistsError(f"Das Ziel ist ein symbolischer Link: {path}")
+        raise FileExistsError(WorkerMessage("Das Ziel ist ein symbolischer Link: {path}", path=path))
     try:
         raw = path.read_bytes()
     except FileNotFoundError:
@@ -333,12 +335,12 @@ def _document(files, speakers):
     try:
         doc = json.loads(raw)
         if not isinstance(doc, dict) or doc.get("format") != "meeting2txt":
-            raise ValueError("Keine meeting2txt-Ergebnisdatei.")
+            raise ValueError(WorkerMessage("Keine meeting2txt-Ergebnisdatei."))
         if doc.get("version") != 1 or doc.get("variant") != ("speakers" if speakers else "base"):
-            raise ValueError("Unbekannte Version oder Variante.")
+            raise ValueError(WorkerMessage("Unbekannte Version oder Variante."))
         inputs = doc.get("sources")
         if not isinstance(inputs, list) or len(inputs) not in ((1,) if files.imported else (1, 2)):
-            raise ValueError("Die gespeicherten Audiospuren passen nicht.")
+            raise ValueError(WorkerMessage("Die gespeicherten Audiospuren passen nicht."))
         count = len(inputs)
         for values in inputs:
             if (not isinstance(values, list) or len(values) not in (2, 4, 5)
@@ -346,22 +348,22 @@ def _document(files, speakers):
                     or (len(values) >= 4 and values[3] is not None
                         and (not isinstance(values[3], str) or len(values[3]) != 64))
                     or (len(values) == 5 and type(values[4]) is not int)):
-                raise ValueError("Ungültige Quelldaten.")
+                raise ValueError(WorkerMessage("Ungültige Quelldaten."))
         if not isinstance(doc.get("revision"), str) or not doc["revision"]:
-            raise ValueError("Die Revisionskennung fehlt.")
+            raise ValueError(WorkerMessage("Die Revisionskennung fehlt."))
         if speakers and not isinstance(doc.get("base_revision"), str):
-            raise ValueError("Die Referenz auf das Basistranskript fehlt.")
+            raise ValueError(WorkerMessage("Die Referenz auf das Basistranskript fehlt."))
         _validate(doc.get("segments"), count)
         if _digest(render_result(doc["segments"], "srt").encode("utf-8")) != doc.get("srt_sha256"):
-            raise ValueError("Die gespeicherten Untertiteldaten sind inkonsistent.")
+            raise ValueError(WorkerMessage("Die gespeicherten Untertiteldaten sind inkonsistent."))
     except (ValueError, UnicodeError) as exc:
-        raise ValueError(f"Transkriptdatei {path.name} kann nicht gelesen werden. {exc}") from exc
+        raise ValueError(WorkerMessage("Transkriptdatei {file} kann nicht gelesen werden. {error}", file=path.name, error=exc)) from exc
     return doc
 
 
 def _srt_hash(path):
     if path.is_symlink():
-        raise FileExistsError(f"Das Ziel ist ein symbolischer Link: {path}")
+        raise FileExistsError(WorkerMessage("Das Ziel ist ein symbolischer Link: {path}", path=path))
     try:
         return _digest(path.read_bytes())
     except FileNotFoundError:
@@ -427,16 +429,16 @@ def save_result(files, paths, segments, *, speakers=False, expected_sources=None
                 expected_base_revision=None, reuse_current=False):
     track_count = len(paths)
     if track_count not in ((1,) if files.imported else (1, 2)):
-        raise ValueError("Unpassende Anzahl Audioquellen.")
+        raise ValueError(WorkerMessage("Unpassende Anzahl Audioquellen."))
     _validate(segments, track_count)
     segments = sorted(segments, key=lambda s: (s["start"], s["track"]))
     subtitles = render_result(segments, "srt").encode("utf-8")
     references = expected_sources if expected_sources is not None else [None] * len(paths)
     if len(references) != len(paths):
-        raise ValueError("Unpassende Anzahl von Audio-Prüfsummen.")
+        raise ValueError(WorkerMessage("Unpassende Anzahl von Audio-Prüfsummen."))
     with _source_transaction(files, paths, references, refresh=expected_sources is not None) as signature:
         if expected_sources is not None and not _same_audio(signature, expected_sources):
-            raise RuntimeError("Die Audioquelle hat sich während der Verarbeitung geändert.")
+            raise RuntimeError(WorkerMessage("Die Audioquelle hat sich während der Verarbeitung geändert."))
         previous = _document(files, speakers)
         if reuse_current and not speakers and _current(previous, signature):
             return
@@ -444,7 +446,7 @@ def save_result(files, paths, segments, *, speakers=False, expected_sources=None
         old_hash = _srt_hash(srt)
         if old_hash is not None and (previous is None or old_hash not in (
                 previous["srt_sha256"], previous.get("previous_srt_sha256"))):
-            raise FileExistsError(f"{srt.name} existiert bereits und enthält eigene Änderungen.")
+            raise FileExistsError(WorkerMessage("{file} existiert bereits und enthält eigene Änderungen.", file=srt.name))
         document = dict(format="meeting2txt", version=1, variant="speakers" if speakers else "base",
                         sources=list(map(astuple, signature)), revision=uuid.uuid4().hex, segments=segments,
                         srt_sha256=_digest(subtitles))
@@ -454,7 +456,7 @@ def save_result(files, paths, segments, *, speakers=False, expected_sources=None
             base = _document(files, False)
             if (not _current(base, signature) or
                     (expected_base_revision is not None and base["revision"] != expected_base_revision)):
-                raise RuntimeError("Das Basistranskript fehlt oder hat sich geändert.")
+                raise RuntimeError(WorkerMessage("Das Basistranskript fehlt oder hat sich geändert."))
             document["base_revision"] = base["revision"]
         _write_document(path, document, overwrite=previous is not None)
         _atomic_write(srt, subtitles, overwrite=old_hash is not None)
@@ -469,7 +471,7 @@ def sidecars_to_move(before, after):
         dst_json, dst_srt = after.pair(speakers)
         for target in (dst_json, dst_srt):
             if os.path.lexists(target):
-                raise FileExistsError(f"Zieldatei existiert bereits: {target.name}")
+                raise FileExistsError(WorkerMessage("Zieldatei existiert bereits: {file}", file=target.name))
         try:
             doc = _document(before, speakers)
         except ValueError as exc:
@@ -484,12 +486,12 @@ def sidecars_to_move(before, after):
                            (before.speakers_txt, after.speakers_txt)):
         if source.exists():
             if os.path.lexists(target):
-                raise FileExistsError(f"Zieldatei existiert bereits: {target.name}")
+                raise FileExistsError(WorkerMessage("Zieldatei existiert bereits: {file}", file=target.name))
             moves.append((source, target))
     source_names, target_names = names_path(before), names_path(after)
     source_named_srt, target_named_srt = named_srt_path(before), named_srt_path(after)
     if os.path.lexists(target_names) or os.path.lexists(target_named_srt):
-        raise FileExistsError("Sprecherdatei am neuen Namen existiert bereits.")
+        raise FileExistsError(WorkerMessage("Sprecherdatei am neuen Namen existiert bereits."))
     if source_names.exists():
         try:
             load_assignments(before)

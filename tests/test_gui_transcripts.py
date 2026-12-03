@@ -14,10 +14,16 @@ from unittest.mock import Mock, patch
 
 
 class TranscriptWorkflowTest(unittest.TestCase):
+    def test_german_recording_import_retry_and_export(self):
+        self.exercise_language("de", "hauptfenster.png")
+
+    def test_english_recording_import_retry_and_export(self):
+        self.exercise_language("en", "main-window-en.png")
+
     @unittest.skipUnless(importlib.util.find_spec("PySide6") and shutil.which("ffmpeg")
                          and shutil.which("ffprobe"),
                          "Requires the recorder's Qt environment and FFmpeg")
-    def test_recording_import_retry_and_export(self):
+    def exercise_language(self, language, image_name):
         here = Path(__file__).resolve()
         with tempfile.TemporaryDirectory(prefix="meeting2txt-guitest-") as directory:
             root = Path(directory)
@@ -27,26 +33,38 @@ class TranscriptWorkflowTest(unittest.TestCase):
                 shutil.copyfile(module, code / module.name)
             for asset in here.parents[1].glob("*.svg"):
                 shutil.copyfile(asset, code / asset.name)
-            shutil.copyfile(here.parents[1] / "ANLEITUNG.md", code / "ANLEITUNG.md")
+            for name in ("ANLEITUNG.md", "MANUAL.en.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
+                shutil.copyfile(here.parents[1] / name, code / name)
+            shutil.copytree(here.parents[1] / "locales", code / "locales")
             shutil.copyfile(here.with_name("workflow_speech.py"), code / "speech.py")
-            env = {**os.environ, "M2T_QA_DIR": str(root), "MEETING2TXT_WHISPERX_PYTHON": sys.executable,
+            env = {**os.environ, "M2T_QA_DIR": str(root), "M2T_TEST_LANGUAGE": language,
+                   "MEETING2TXT_LANGUAGE": "de", "OPENAI_API_KEY": "", "MEETING2TXT_WHISPERX_PYTHON": sys.executable,
                    "XDG_CONFIG_HOME": str(root/"config"), "XDG_STATE_HOME": str(root/"state"),
                    "QT_QPA_PLATFORM": "offscreen", "HF_HUB_CACHE": str(root / "model-cache"),
                    "TORCH_HOME": str(root / "torch-cache"),
                    "PULSE_SERVER": "unix:" + str(root/"no-audio-server")}
             check = subprocess.run([sys.executable, str(here), "--exercise"], cwd=code, env=env,
-                                   capture_output=True, text=True, timeout=90)
+                                   capture_output=True, text=True, timeout=120)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
             self.assertNotIn("Traceback (most recent call last)", check.stderr)
+            # Start another process with the opposite environment preference.
+            # The saved desktop setting must still determine the window language.
+            restart_env = {**env, "MEETING2TXT_LANGUAGE": "de" if language == "en" else "en"}
+            restart = subprocess.run([sys.executable, str(here), "--check-restart"], cwd=code,
+                                     env=restart_env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(restart.returncode, 0, restart.stdout + restart.stderr)
             logfile = root / "state" / "meeting2txt" / "latest.log"
             diagnostics = logfile.read_text()
-            self.assertIn("[meeting2txt.transkription] Worker startet", diagnostics)
-            self.assertIn("[meeting2txt.transkription] Phase", diagnostics)
-            self.assertIn("[meeting2txt.nacharbeit] Entwurf gespeichert", diagnostics)
+            self.assertIn("[meeting2txt.transkription]", diagnostics)
+            self.assertIn("[meeting2txt.nacharbeit]", diagnostics)
+            if language == "de":
+                self.assertIn("[meeting2txt.transkription] Worker startet", diagnostics)
+                self.assertIn("[meeting2txt.transkription] Phase", diagnostics)
+                self.assertIn("[meeting2txt.nacharbeit] Entwurf gespeichert", diagnostics)
             self.assertNotIn("Nur geprüfter Text", diagnostics)
             self.assertNotIn("Prüfung beginnt.", diagnostics)
             self.assertEqual(logfile.stat().st_mode & 0o777, 0o600)
-            screenshot = here.parents[1] / "docs" / "hauptfenster.png"
+            screenshot = here.parents[1] / "docs" / image_name
             screenshot.parent.mkdir(exist_ok=True)
             image = (root / "hauptfenster.png").read_bytes()
             if not screenshot.exists() or screenshot.read_bytes() != image:
@@ -68,8 +86,10 @@ def media_files(directory):
 def exercise():
     # Run only in the isolated copy so production jobs keep their real speech module.
     sys.path.insert(0, str(Path.cwd()))
+    from i18n import tr, get_language, set_language
+    from workflow_controls import check_language_setting, check_settings_actions, check_audio_actions
     from meeting2txt import QApplication, QFileDialog, QInputDialog, Window
-    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtCore import QSettings, Qt, QTimer
     from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
     from PySide6.QtGui import QDesktopServices
     from recording import Recording
@@ -89,11 +109,18 @@ def exercise():
     failure = root / "fail_diar"
     start_log(VERSION)
     app = QApplication([])
+    QSettings("meeting2txt", "recorder").setValue("models/base_prompt_shown", True)
     window = Window()
     window.show()
     assert any(label.text() == f"V {VERSION}" for label in window.findChildren(QLabel))
+    lang = os.environ["M2T_TEST_LANGUAGE"]
+    check_language_setting(window, lang)
+    assert get_language() == lang
+    check_settings_actions(window, root)
     help_dialog = SettingsDialog(window.settings, window, section="Hilfe")
-    assert "meeting2txt – Anleitung" in help_dialog.pages.currentWidget().toPlainText()
+    manual = help_dialog.pages.currentWidget().toPlainText()
+    assert ("meeting2txt – Anleitung" if lang == "de" else "meeting2txt user guide") in manual
+    assert len(manual) > 5000
     version_page = help_dialog.pages.widget(help_dialog.sections.count() - 2)
     assert any('href="https://github.com/g3orgs/meeting2txt"' in label.text()
                and label.openExternalLinks() for label in version_page.findChildren(QLabel))
@@ -103,7 +130,7 @@ def exercise():
         versions = SettingsDialog(window.settings, window, section="Version", update_window=window)
         versions.show()
         assert any(label.text() == f"Version {VERSION}" for label in versions.findChildren(QLabel))
-        next(button for button in versions.findChildren(QPushButton) if button.text() == "Link kopieren").click()
+        next(button for button in versions.findChildren(QPushButton) if button.text() == tr("Link kopieren")).click()
         assert app.clipboard().text() == "https://github.com/g3orgs/meeting2txt"
         versions.check_update_button.click()
         check_update.assert_called_once()
@@ -111,12 +138,17 @@ def exercise():
         update_process.readAllStandardOutput.return_value = b'{"version":"9.0.0","commit":"test"}'
         window.update_check = update_process
         window.update_checked(0)
-        assert versions.update_result.text() == "Version 9.0.0 ist verfügbar."
+        assert "9.0.0" in versions.update_result.text()
         assert versions.install_update_button.isVisible() and window.update_link.isVisible()
         versions.install_update_button.click()
         app.processEvents()
         offer_update.assert_called_once()
         assert not versions.isVisible()
+    with patch("meeting2txt.shutil.which", return_value="/usr/bin/test-terminal"), \
+            patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as confirm:
+        window.update_link.click()
+        confirm.assert_called_once()
+        assert window.pending_update is None
     window.settings.setValue("models/base_prompt_shown", False)
     fake_check = Mock()
     fake_check.readAllStandardOutput.return_value = b'{"base":{"ready":false}}'
@@ -126,6 +158,12 @@ def exercise():
         window.first_start_models_checked(fake_check)
         first_start.assert_called_once()
     assert window.settings.value("models/base_prompt_shown", type=bool)
+    settings = SettingsDialog(window.settings, window)
+    settings.audio_format.setCurrentIndex(settings.audio_format.findData("flac"))
+    settings.audio_quality.setCurrentIndex(settings.audio_quality.findData("Kompakt"))
+    assert settings.audio_quality.currentText() == tr("Kompakt")
+    settings.save()
+    assert selected_quality(window.settings, "flac") == "Kompakt"
     settings = SettingsDialog(window.settings, window)
     settings.audio_format.setCurrentIndex(settings.audio_format.findData("mp3"))
     settings.audio_quality.setCurrentText("128 kbit/s")
@@ -193,7 +231,7 @@ def exercise():
             filters = args[3] if len(args) >= 4 else kwargs["filter"]
             for pattern in filters.split(";;"):
                 name = pattern.casefold()
-                matches = {"audacity": "audacity" in name, "srt": "*.srt" in name,
+                matches = {"audacity": "audacity" in name, "srt": "*.srt" in name, "vtt": "*.vtt" in name,
                            "txt": "*.txt" in name and "audacity" not in name}
                 if matches[fmt]:
                     return str(destination), pattern
@@ -210,6 +248,8 @@ def exercise():
     def check_exports(job, base):
         srt = export(job, "srt", root/(base + ".srt"))
         assert "00:00:00,014 --> 00:00:00,511" in srt and "00:00:00,578 --> 00:00:01,220" in srt
+        vtt = export(job, "vtt", root/(base + ".vtt"))
+        assert vtt.startswith("WEBVTT") and "00:00:00.014 --> 00:00:00.511" in vtt
         export(job, "txt", root/(base + ".txt"))
         audacity = export(job, "audacity", root/(base + "-audacity.txt"))
         marks = [line.split("\t") for line in audacity.splitlines()]
@@ -218,6 +258,7 @@ def exercise():
         return srt
 
     originals = media_files(root)
+    check_audio_actions(window, project, originals[0])
     # Mimic a slow network volume. The old dialog can be closed and a different
     # file opened while its queued checkpoint read is still in progress.
     read_started, release_read, read_finished = (threading.Event() for _ in range(3))
@@ -280,17 +321,17 @@ def exercise():
         return dialog.result()
 
     def choose_redaction(dialog):
-        dialog.template.setCurrentText(REDACTION)
+        dialog.template.setCurrentText(tr(REDACTION))
         dialog.run_button.click()
         return dialog.result()
 
     with patch.object(TextProcessingDialog, "exec", choose_redaction), patch.object(
             RedactionDialog, "exec", review), patch.object(
-            QFileDialog, "getSaveFileName", return_value=(str(redacted_srt), "SRT-Untertitel (*.srt)")):
+            QFileDialog, "getSaveFileName", return_value=(str(redacted_srt), tr("SRT-Untertitel (*.srt)"))):
         assert job.redact_button.isEnabled()
         job.redact_button.click()
         wait_idle(job)
-    assert redacted_srt.read_text() == original_srt.decode().replace("Prüfung beginnt.", "[privat]")
+    assert redacted_srt.read_text() == original_srt.decode().replace("Prüfung beginnt.", tr("[privat]"))
     assert job.files.base_srt.read_bytes() == original_srt
     draft_path = root / "Nacharbeit.md"
 
@@ -332,7 +373,8 @@ def exercise():
     assert window.selected() == entry
     wait_for(window, lambda: "MB" in window.history.currentItem().text())
     size = f"{sum(path.stat().st_size for path in entry.paths) / 1_000_000:.2f}"
-    assert f"0,03 min · {size.replace('.', ',')} MB" in window.history.currentItem().text()
+    details = f"0.03 min · {size} MB"
+    assert (details.replace(".", ",") if lang == "de" else details) in window.history.currentItem().text()
     window.transcribe_button.click()
     job = window.transcript_dialog
     wait_idle(job)
@@ -340,8 +382,10 @@ def exercise():
         settings_window.return_value.exec.return_value = 0
         job.speaker_setup_button.click()
         assert settings_window.call_args.kwargs["section"] == "Modelle"
+        job.backend_button.click()
+        assert settings_window.call_args.kwargs["section"] == "Transkription"
     speaker_settings = SettingsDialog(window.settings, window, section="Modelle")
-    assert speaker_settings.sections.currentItem().text() == "Modelle"
+    assert speaker_settings.sections.currentItem().text() == tr("Modelle")
     deadline = time.monotonic() + 5
     while speaker_settings.model_scan and time.monotonic() < deadline:
         app.processEvents()
@@ -364,6 +408,12 @@ def exercise():
         speaker_settings.download_buttons["base"].click()
         base_setup.assert_called_once()
         assert base_setup.call_args.kwargs["model"] == "base"
+    for key, setup_class in (("alignment", "BaseModelSetupDialog"), ("redaction", "RedactionModelSetupDialog")):
+        wait_for(job, lambda: speaker_settings.model_scan is None)
+        with patch("settings_dialog." + setup_class) as setup:
+            setup.return_value.exec.return_value = 0
+            speaker_settings.download_buttons[key].click()
+            setup.assert_called_once()
     speaker_settings.close()
     job.speakers.setChecked(True)
     failure.touch()
@@ -373,17 +423,28 @@ def exercise():
     second.touch()
     job.run_button.click()
     try:
-        wait_for(job, lambda: "Ich: Prüfung beginnt." in job.preview.toPlainText())
+        wait_for(job, lambda: f"{tr('Ich')}: Prüfung beginnt." in job.preview.toPlainText())
         assert job.draft_label.isVisible() and job.process is not None
         assert job.progress_bar.value() > 0
-        assert "Spracherkennung" in job.progress_bar.format()
+        assert tr("Spracherkennung") in job.progress_bar.format()
         assert "Übernahme" not in job.preview.toPlainText()
+        # A running worker retains its startup locale. Its old and new cues
+        # must follow the GUI language without modifying any recognized words.
+        worker = job.process
+        set_language("en" if lang == "de" else "de")
+        window.retranslate_ui()
+        assert job.process is worker and not job.cancel_button.isHidden()
+        assert f"{tr('Ich')}: Prüfung beginnt." in job.preview.toPlainText()
+        assert tr("Spracherkennung") in job.progress_bar.format()
+        assert job.job_status.text() == tr("{track} · Sprache erkennen", track=tr("Mikrofon"))
         first.unlink()
-        wait_for(job, lambda: "Gespräch: Übernahme am Freitag." in job.preview.toPlainText())
+        wait_for(job, lambda: f"{tr('Gespräch')}: Übernahme am Freitag." in job.preview.toPlainText())
         assert not files.base_srt.exists() and not job.export_button.isEnabled()
-        assert job.job_status.text() == "Sprache wird erkannt."
-        wait_for(job, lambda: job.elapsed_label.text() != "Laufzeit 0:00")
+        assert job.job_status.text() == tr("{track} · Sprache erkennen", track=tr("Mikrofon"))
+        wait_for(job, lambda: job.elapsed_label.text() and not job.elapsed_label.text().endswith(" 0:00"))
     finally:
+        set_language(lang)
+        window.retranslate_ui()
         first.unlink(missing_ok=True)
         second.unlink(missing_ok=True)
     wait_idle(job)
@@ -410,22 +471,22 @@ def exercise():
     pause.touch()
     job.run_button.click()
     wait_for(job, lambda: len(trace("diar")) == 2)
-    wait_for(job, lambda: job.progress_bar.format() == "Sprecher erkennen · %p %" and job.progress_bar.value() == 87)
-    assert "Basistranskript gespeichert" in job.job_status.text()
+    wait_for(job, lambda: tr("Sprecher erkennen") in job.progress_bar.format() and job.progress_bar.value() == 87)
+    assert job.job_status.text() == tr("Basistranskript gespeichert. Sprecherzuordnung läuft …")
     job.cancel_button.click()
     wait_idle(job)
     pause.unlink()
-    assert "abgebrochen" in job.job_status.text()
+    assert ("abgebrochen" if lang == "de" else "cancel") in job.job_status.text().lower()
     assert files.base_srt.read_bytes() == base
     run(job)
     assert job.progress_bar.value() == 100
-    assert job.progress_bar.format() == "Abgeschlossen 100 %"
+    assert job.progress_bar.format() == tr("Abgeschlossen 100 %")
     assert files.base_srt.read_bytes() == base
     assert len(trace("asr")) == 6 and len(trace("diar")) == 3
     assert "Sprecher 1" in files.speakers_srt.read_text()
     assert "Sprecher 1" in files.speakers_txt.read_text(encoding="utf-8")
     enriched_export = check_exports(job, "Mit-Sprechern")
-    assert "Ich" in enriched_export and "Sprecher 1" in enriched_export
+    assert tr("Ich") in enriched_export and ("Sprecher 1" if lang == "de" else "Speaker 1") in enriched_export
     save_names(window.settings, ["Mara"])
     job.update_speaker_choices()
     combo = job.speaker_boxes["Sprecher 1"]
@@ -438,7 +499,7 @@ def exercise():
     assert "Sprecher 1:" in named_srt_path(files).read_text(encoding="utf-8")
     combo.setCurrentIndex(combo.findData("Mara"))
     job.variant.setCurrentIndex(job.variant.findData(False))
-    assert "Gespräch" in job.preview.toPlainText() and "Sprecher 1" not in job.preview.toPlainText()
+    assert tr("Gespräch") in job.preview.toPlainText() and ("Sprecher 1" if lang == "de" else "Speaker 1") not in job.preview.toPlainText()
     job.close()
     app.processEvents()
 
@@ -464,7 +525,7 @@ def exercise():
     wait_idle(job)
     assert "Mara:" in job.preview.toPlainText()
     assert job.selected_srt() == named_srt_path(moved)
-    assert "nicht verifiziert" in job.job_status.text()
+    assert ("nicht verifiziert" if lang == "de" else "verified") in job.job_status.text()
     assert "Mara:" in check_exports(job, "Aus-SRT")
     assert named_srt_path(moved).read_bytes() == saved_srt
     job.close()
@@ -549,14 +610,20 @@ def exercise():
     apply_theme(window.settings)
     window.resize(800, 760)
     window.folder.setText("~/Meetings")
-    window.title.setText("Projektabstimmung")
+    window.title.setText("Projektabstimmung" if lang == "de" else "Project planning")
     window.mic.populate({"demo-mic": "USB-Headset"}, "demo-mic")
-    window.output.populate({"demo-output": "Headset-Ausgabe"}, "demo-output")
+    window.output.populate({"demo-output": "Headset-Ausgabe" if lang == "de" else "Headset output"}, "demo-output")
     demo_history = (
         "2026-12-03   09:00:00    Projektabstimmung    ·    32 min · 14,6 MB",
         "2026-12-02   14:30:00    Teamrunde    ·    24 min · 11,2 MB",
         "2026-12-01   10:15:00    Technik-Workshop    ·    48 min · 22,4 MB",
     )
+    if lang == "en":
+        demo_history = (
+            "2026-12-03   09:00:00    Project planning    ·    32 min · 14.6 MB",
+            "2026-12-02   14:30:00    Team meeting    ·    24 min · 11.2 MB",
+            "2026-12-01   10:15:00    Technical workshop    ·    48 min · 22.4 MB",
+        )
     window.history.clear()
     window.history.addItems(demo_history)
     window.history.setCurrentRow(0)
@@ -565,7 +632,7 @@ def exercise():
     for action in (window.transcribe_button, window.rename, window.delete_button):
         action.setEnabled(True)
     window.update_link.hide()
-    window.status.setText("Bereit zur Aufnahme.")
+    window.status.setText("Bereit zur Aufnahme." if lang == "de" else "Ready to record.")
     app.processEvents()
     for source, level in ((window.mic, -16), (window.output, -23)):
         source.appearance = "dark"
@@ -578,5 +645,15 @@ def exercise():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--exercise"]:
         exercise()
+    elif sys.argv[1:] == ["--check-restart"]:
+        sys.path.insert(0, str(Path.cwd()))
+        from meeting2txt import QApplication, Window
+        from i18n import get_language
+        app = QApplication([])
+        window = Window()
+        language = os.environ["M2T_TEST_LANGUAGE"]
+        assert get_language() == language
+        assert window.record.text() == ("Aufnahme starten" if language == "de" else "Start recording")
+        window.close()
     else:
         unittest.main()

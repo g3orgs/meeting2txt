@@ -8,6 +8,8 @@ from collections.abc import Callable
 from contextlib import contextmanager, redirect_stdout
 from itertools import groupby
 from pathlib import Path
+
+from i18n import WorkerMessage
 from cpu_limits import speech_threads
 
 Progress = Callable[[str], None]
@@ -29,11 +31,11 @@ def _runtime():
 
 
 def _cached_model(repository, required_files):
-    from model_cache import default_cache, model_in_cache
+    from model_cache import MissingCachedModel, default_cache, model_in_cache
 
     folder = model_in_cache(default_cache(), repository, required_files)
     if not folder:
-        raise RuntimeError(f"Das Modell {repository} fehlt im lokalen Modellcache oder ist unvollständig.")
+        raise MissingCachedModel(repository)
     return folder
 
 
@@ -45,11 +47,11 @@ def _check_alignment_resources():
 
     checkpoint = Path(torch.hub.get_dir()) / "checkpoints" / ALIGNMENT_FILE
     if not checkpoint.is_file():
-        raise RuntimeError(f"Das deutsche Zeitstempelmodell fehlt unter {checkpoint}.")
+        raise RuntimeError(WorkerMessage("Das deutsche Zeitstempelmodell fehlt unter {checkpoint}.", checkpoint=checkpoint))
     try:
         nltk.data.load("tokenizers/punkt_tab/german.pickle")
     except (OSError, LookupError) as error:
-        raise RuntimeError("Für deutsche Satzgrenzen fehlen die lokalen NLTK-Daten punkt_tab.") from error
+        raise RuntimeError(WorkerMessage("Für deutsche Satzgrenzen fehlen die lokalen NLTK-Daten punkt_tab.")) from error
 
 
 @contextmanager
@@ -59,7 +61,7 @@ def _loading(name):
     except ModuleNotFoundError:
         raise  # The worker reports missing Python dependencies separately.
     except Exception as error:
-        raise RuntimeError(f"{name} konnte nicht geladen werden. {error}") from error
+        raise RuntimeError(WorkerMessage("{name} konnte nicht geladen werden. {error}", name=name, error=error)) from error
 
 
 def _sorted(segments):
@@ -119,24 +121,24 @@ def transcribe(paths: list[Path], progress: Progress, *,
                percent: Callable[[str, int], None] | None = None) -> list[dict]:
     """Recognise each source separately, retaining times on the shared recording clock."""
     if len(paths) not in (1, 2):
-        raise ValueError("Eine Audiodatei oder ein Spurpaar wird benötigt.")
+        raise ValueError(WorkerMessage("Eine Audiodatei oder ein Spurpaar wird benötigt."))
     labels = ("Ich", "Gespräch") if len(paths) == 2 else ("",)
     names = ("Mikrofon", "Gesprächston") if len(paths) == 2 else ("Audiodatei",)
-    progress("Lokale Sprachmodelle werden geladen …")
+    progress(WorkerMessage("Lokale Sprachmodelle werden geladen …"))
     whisperx = _runtime()
     _check_alignment_resources()
     snapshot = _cached_model(ASR_MODEL, ("model.bin", "tokenizer.json"))
-    with _loading(f"Das Sprachmodell {ASR_MODEL}"):
+    with _loading(WorkerMessage("Das Sprachmodell {model}", model=ASR_MODEL)):
         model = whisperx.load_model(snapshot, "cpu", language="de", compute_type="int8",
                                     local_files_only=True, threads=speech_threads())
     transcripts = []
     for track, path in enumerate(paths):
-        progress(f"{names[track]} · Sprache erkennen")
+        progress(WorkerMessage("{track} · Sprache erkennen", track=WorkerMessage(names[track])))
         if percent:
             percent("Spracherkennung", round(track / len(paths) * 100))
         audio = whisperx.load_audio(str(path))
         if not len(audio):
-            raise ValueError(f"Die Datei {path.name} enthält keine Audiodaten.")
+            raise ValueError(WorkerMessage("Die Datei {filename} enthält keine Audiodaten.", filename=path.name))
         raw = []
         if audio.any():
             if preview is None:
@@ -161,8 +163,8 @@ def transcribe(paths: list[Path], progress: Progress, *,
     if not any(transcripts):
         return []
 
-    progress("Deutsches Zeitstempelmodell wird geladen …")
-    with _loading("Das deutsche Zeitstempelmodell"):
+    progress(WorkerMessage("Deutsches Zeitstempelmodell wird geladen …"))
+    with _loading(WorkerMessage("Das deutsche Zeitstempelmodell")):
         align_model, metadata = whisperx.load_align_model("de", "cpu", model_cache_only=True)
     result = []
     total_parts = sum(map(len, transcripts))
@@ -170,7 +172,7 @@ def transcribe(paths: list[Path], progress: Progress, *,
     for track, raw_segments in enumerate(transcripts):
         if not raw_segments:
             continue
-        progress(f"{names[track]} · Zeitstempel abgleichen")
+        progress(WorkerMessage("{track} · Zeitstempel abgleichen", track=WorkerMessage(names[track])))
         audio = whisperx.load_audio(str(paths[track]))
         for raw in raw_segments:
             for part in _aligned_parts(whisperx, raw, audio, align_model, metadata):
@@ -218,7 +220,7 @@ def diarize(paths: list[Path], segments: list[dict], progress: Progress, *,
             percent=None) -> list[dict]:
     """Identify voices on the remote or imported audio, reusing an existing transcript."""
     if len(paths) not in (1, 2):
-        raise ValueError("Eine Audiodatei oder ein Spurpaar wird benötigt.")
+        raise ValueError(WorkerMessage("Eine Audiodatei oder ein Spurpaar wird benötigt."))
     track = len(paths) - 1
     # assign_word_speakers modifies segments and words in place.
     # Omit null word times as WhisperX treats any present timestamp as numeric.
@@ -226,16 +228,16 @@ def diarize(paths: list[Path], segments: list[dict], progress: Progress, *,
               for segment in segments if segment["track"] == track]
     if not target:
         return list(segments)
-    progress("Basistranskript gespeichert. Sprechermodell wird geladen …")
+    progress(WorkerMessage("Basistranskript gespeichert. Sprechermodell wird geladen …"))
     whisperx = _runtime()
     from whisperx.diarize import DiarizationPipeline
 
     snapshot = _cached_model(SPEAKER_MODEL, ("config.yaml", "segmentation/pytorch_model.bin",
                                               "embedding/pytorch_model.bin", "plda/plda.npz",
                                               "plda/xvec_transform.npz"))
-    with _loading(f"Das Sprechermodell {SPEAKER_MODEL}"):
+    with _loading(WorkerMessage("Das Sprechermodell {model}", model=SPEAKER_MODEL)):
         pipeline = DiarizationPipeline(model_name=snapshot, device="cpu")
-    progress("Basistranskript gespeichert. Sprecherzuordnung läuft …")
+    progress(WorkerMessage("Basistranskript gespeichert. Sprecherzuordnung läuft …"))
     last_percent = 0
 
     def report(value):
@@ -248,7 +250,7 @@ def diarize(paths: list[Path], segments: list[dict], progress: Progress, *,
     intervals = pipeline(str(paths[track]), progress_callback=report if percent else None)
     names = {speaker: f"Sprecher {number}" for number, speaker in
              enumerate(intervals.sort_values("start")["speaker"].unique(), start=1)}
-    progress("Sprecher werden den Textstellen zugeordnet …")
+    progress(WorkerMessage("Sprecher werden den Textstellen zugeordnet …"))
     whisperx.assign_word_speakers(intervals, {"segments": target})
     result = [segment for segment in segments if segment["track"] != track]
     fallback = "Gespräch" if len(paths) == 2 else ""

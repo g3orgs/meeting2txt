@@ -9,6 +9,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError
 
+from i18n import tr
+
+
 logger = logging.getLogger("meeting2txt")
 logger.addHandler(logging.NullHandler())
 logger.propagate = False
@@ -39,7 +42,7 @@ def start(version):
         stream = NamedTemporaryFile(mode="a", encoding="utf-8", prefix=prefix, suffix=".log",
                                     dir=directory, delete=False)
     except OSError:
-        print("meeting2txt: Sitzungslog konnte nicht angelegt werden.", file=sys.stderr)
+        print(tr("meeting2txt: Sitzungslog konnte nicht angelegt werden."), file=sys.stderr)
         return
     session_path = Path(stream.name)
     handler = logging.StreamHandler(stream)
@@ -58,11 +61,11 @@ def start(version):
 
     def report_exception(kind, value, trace):
         # Traceback messages and source lines may contain user data.
-        logger.error("Unbehandelte Ausnahme: %s", kind.__name__)
+        logger.error(tr("Unbehandelte Ausnahme: %s"), kind.__name__)
         for frame in traceback.extract_tb(trace):
             logger.error("  %s:%d · %s", Path(frame.filename).name, frame.lineno, frame.name)
         sys.__excepthook__(kind, value, trace)
 
     sys.excepthook = report_exception
-    logger.info("Sitzung gestartet · Version=%s · PID=%d · Python=%s",
+    logger.info(tr("Sitzung gestartet · Version=%s · PID=%d · Python=%s"),
                 version, os.getpid(), sys.version.split()[0])

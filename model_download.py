@@ -3,6 +3,7 @@ import hashlib
 import time
 from urllib.request import Request, urlopen
 
+from i18n import tr
 from model_cache import REDACTION_FILES, REDACTION_REPOSITORY, REDACTION_REVISION, model_locations
 from transcripts import directory_lock
 
@@ -23,7 +24,7 @@ def download_qwen(cache, report):
             url = hf_hub_url(REDACTION_REPOSITORY, name, revision=REDACTION_REVISION)
             metadata = get_hf_file_metadata(url, token=False)
             if metadata.size is None or metadata.size <= 0:
-                raise RuntimeError(f"Dateigröße für {name} konnte nicht ermittelt werden.")
+                raise RuntimeError(tr("Dateigröße für {name} konnte nicht ermittelt werden.", name=name))
             pending.append((target, url, metadata.size, metadata.etag))
         total = cached + sum(size for _, _, size, _ in pending)
         received = 0
@@ -39,7 +40,8 @@ def download_qwen(cache, report):
             with urlopen(Request(url, headers=headers), timeout=30) as response:
                 if response.status == 206:
                     if response.headers.get("Content-Range") != f"bytes {existing}-{size - 1}/{size}":
-                        raise RuntimeError(f"Der Server liefert einen unerwarteten Dateibereich für {target.name}.")
+                        raise RuntimeError(tr("Der Server liefert einen unerwarteten Dateibereich für {filename}.",
+                                              filename=target.name))
                 elif existing:
                     existing = 0
                 done = existing
@@ -49,7 +51,8 @@ def download_qwen(cache, report):
                     while chunk := response.read(256 * 1024):
                         done += len(chunk)
                         if done > size:
-                            raise RuntimeError(f"Der Server liefert zu viele Daten für {target.name}.")
+                            raise RuntimeError(tr("Der Server liefert zu viele Daten für {filename}.",
+                                                  filename=target.name))
                         stream.write(chunk)
                         received += len(chunk)
                         now = time.monotonic()
@@ -57,7 +60,7 @@ def download_qwen(cache, report):
                             report(stage="downloading", ready=cached + done, total=total, received=received)
                             tick = now
             if done != size:
-                raise RuntimeError(f"Download unvollständig: {target.name}.")
+                raise RuntimeError(tr("Download unvollständig: {filename}.", filename=target.name))
             report(stage="checking", ready=cached + size, total=total, received=received)
             if etag and len(etag) == 64:
                 with partial.open("rb") as stream:
@@ -66,7 +69,7 @@ def download_qwen(cache, report):
                         digest.update(chunk)
                 if digest.hexdigest() != etag:
                     partial.unlink()
-                    raise RuntimeError(f"Prüfsumme stimmt nicht: {target.name}.")
+                    raise RuntimeError(tr("Prüfsumme stimmt nicht: {filename}.", filename=target.name))
             partial.replace(target)
             cached += size
         report(stage="checking", ready=cached, total=total, received=received)

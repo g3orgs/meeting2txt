@@ -3,12 +3,15 @@ import argparse
 import json
 import os
 import sys
-from session_log import diagnostic_fields
 from pathlib import Path
+
 from cpu_limits import limit_transcription
 
+from i18n import WorkerMessage, tr
+from session_log import diagnostic_fields
+from model_cache import MissingCachedModel
 from recording import Recording
-from speaker_names import refresh_speaker_exports
+from speaker_names import apply_names, refresh_speaker_exports
 from transcripts import TranscriptFiles, export_result, load_result, render_result, save_result, source_fingerprint
 
 AUDIO_EXTENSIONS = {".flac", ".wav", ".ogg", ".opus", ".mp3"}
@@ -34,12 +37,14 @@ def source_from_request(request):
     if "file" in data:
         path = Path(data["file"])
         if path.suffix.lower() not in AUDIO_EXTENSIONS:
-            raise ValueError("Bitte eine FLAC-, WAV-, OGG-, MP3- oder Opus-Datei auswählen.")
+            raise ValueError(WorkerMessage("Bitte eine FLAC-, WAV-, OGG-, MP3- oder Opus-Datei auswählen."))
         return path
     return Recording(Path(data["folder"]), data["stamp"], data["title"])
 
 
 def notify(event, text, **details):
+    if isinstance(text, WorkerMessage):
+        details["message"] = text.payload
     print(EVENT_PREFIX + json.dumps({"event": event, "text": text, **details}, ensure_ascii=False), flush=True)
 
 
@@ -51,7 +56,9 @@ def run(source, speakers, *, remote=None):
         notify("progress", message)
 
     def preview(segment):
-        notify("partial", render_result([segment], "txt").rstrip())
+        partial = {key: segment[key] for key in ("start", "end", "track", "speaker", "text")}
+        notify("partial", render_result(apply_names([partial], {}, localize=True), "txt").rstrip(),
+               segment=partial)
 
     def percent(phase, value):
         notify("percentage", {"phase": phase, "value": value})
@@ -64,7 +71,8 @@ def run(source, speakers, *, remote=None):
     base = base_checkpoint()
     if base is None:
         if not os.access(files.prefix.parent, os.W_OK):
-            raise PermissionError(f"Im Ordner der Aufnahme fehlt die Schreibberechtigung: {files.prefix.parent}")
+            raise PermissionError(WorkerMessage("Im Ordner der Aufnahme fehlt die Schreibberechtigung: {folder}",
+                                     folder=files.prefix.parent))
         if remote:
             from remote_transcription import transcribe
             segments = transcribe(paths, progress, preview=preview, percent=percent, **remote)
@@ -73,18 +81,18 @@ def run(source, speakers, *, remote=None):
         if isinstance(source, Recording) and len(paths) == 1:
             for segment in segments:
                 segment["speaker"] = "Ich" if source.tracks[0] == "Mikro" else "Gespräch"
-        progress("Basistranskript und SRT werden gespeichert …")
+        progress(WorkerMessage("Basistranskript und SRT werden gespeichert …"))
         save_result(files, paths, segments, expected_sources=fingerprint, reuse_current=True)
         base = base_checkpoint()
         if base is None:
-            raise RuntimeError("Die Aufnahme wurde während der Verarbeitung geändert.")
+            raise RuntimeError(WorkerMessage("Die Aufnahme wurde während der Verarbeitung geändert."))
     segments, revision = base
     export_result(files.base_txt, segments, "txt", overwrite=True)
-    notify("base", "Basistranskript gespeichert." if segments else "Keine Sprache erkannt.")
+    notify("base", WorkerMessage("Basistranskript gespeichert." if segments else "Keine Sprache erkannt."))
     if speakers and load_result(files, paths, speakers=True, verified_sources=fingerprint) is None:
         enriched = (segments if isinstance(source, Recording) and source.tracks == ("Mikro",)
                     else speech.diarize(paths, segments, progress, percent=percent))
-        progress("Transkript mit Sprecherzuordnung wird gespeichert …")
+        progress(WorkerMessage("Transkript mit Sprecherzuordnung wird gespeichert …"))
         save_result(files, paths, enriched, speakers=True, expected_sources=fingerprint,
                     expected_base_revision=revision)
     if speakers:
@@ -94,7 +102,7 @@ def run(source, speakers, *, remote=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=tr("Audio lokal oder über eine API transkribieren."))
     parser.add_argument("--speakers", action="store_true")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--api-url")
@@ -109,10 +117,16 @@ def main():
                       "key": os.environ.pop("MEETING2TXT_WORKER_API_KEY", "")}
         run(source_from_request(args.request), args.speakers, remote=remote)
     except ModuleNotFoundError as error:
-        notify("error", f"Der gewählten WhisperX-Umgebung fehlt das Python-Modul {error.name}.", **diagnostic_fields(error))
+        message = WorkerMessage("Der gewählten WhisperX-Umgebung fehlt das Python-Modul {module}.", module=error.name)
+        notify("error", message, **diagnostic_fields(error))
         return 1
     except Exception as error:
-        notify("error", str(error).strip() or type(error).__name__, **diagnostic_fields(error))
+        message = (error.args[0] if error.args and isinstance(error.args[0], WorkerMessage)
+                   else str(error).strip() or type(error).__name__)
+        details = diagnostic_fields(error)
+        if isinstance(error, MissingCachedModel):
+            details["missing_model"] = error.repository
+        notify("error", message, **details)
         return 1
     return 0
 

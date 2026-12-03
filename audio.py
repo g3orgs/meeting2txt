@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from session_log import component
+from i18n import tr
 from array import array
 
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
@@ -22,7 +23,7 @@ def pactl(*args):
     result = subprocess.run(["pactl", *args], capture_output=True, text=True,
                             env={**os.environ, "LC_ALL": "C.UTF-8"}, timeout=3)
     if result.returncode:
-        raise RuntimeError(result.stderr.strip() or "Audioserver nicht erreichbar.")
+        raise RuntimeError(result.stderr.strip() or tr("Audioserver nicht erreichbar."))
     return result.stdout.strip()
 
 
@@ -56,7 +57,7 @@ def capture_args(mic, monitor):
 
 def encode_args(paths, tracks, fmt, quality):
     if not tracks or len(paths) != len(tracks):
-        raise ValueError("Für jede aktive Spur wird eine Zieldatei benötigt.")
+        raise ValueError(tr("Für jede aktive Spur wird eine Zieldatei benötigt."))
     args = ["-nostdin", "-loglevel", "error", "-y", "-f", "s16le", "-ar", str(RATE),
             "-ac", "2", "-i", "pipe:0", "-filter_complex",
             "channelsplit=channel_layout=stereo[mic][out]"]
@@ -84,6 +85,7 @@ def levels(pcm):
 class Audio(QObject):
     meter = Signal(float, float)
     available = Signal(bool)
+    # Send source messages to the UI so an existing status can follow a language change.
     problem = Signal(str)
     saved = Signal(bool, str)
 
@@ -113,7 +115,7 @@ class Audio(QObject):
 
     def start_preview(self, mic, monitor):
         self.close_capture()
-        log.info("FFmpeg-Audiovorschau startet")
+        log.info(tr("FFmpeg-Audiovorschau startet"))
         process = QProcess(self)
         self.capture = process
         process.readyReadStandardOutput.connect(lambda: self.read_audio(process))
@@ -125,7 +127,7 @@ class Audio(QObject):
     def capture_failed(self, process, reason=""):
         if process is not self.capture:
             return
-        log.warning("Audioquelle unterbrochen · Zeitüberschreitung=%s", bool(reason))
+        log.warning(tr("Audioquelle unterbrochen · Zeitüberschreitung=%s"), bool(reason))
         detail = bytes(process.readAllStandardError()).decode(errors="replace").strip()
         self.close_capture()
         self.stop()
@@ -147,7 +149,7 @@ class Audio(QObject):
         self.last_data = time.monotonic()
         if not self.ready:
             self.ready = True
-            log.info("Erste Audiodaten empfangen")
+            log.info(tr("Erste Audiodaten empfangen"))
             self.available.emit(True)
         if self.writing:
             if self.encoder.bytesToWrite() > RATE * FRAME_BYTES * 5 or self.encoder.write(data) < 0:
@@ -159,14 +161,14 @@ class Audio(QObject):
 
     def start(self, paths, tracks=("Mikro", "Gespräch"), fmt="opus", quality="32 kbit/s"):
         if self.encoder or not self.ready:
-            raise RuntimeError("Audioquellen sind noch nicht bereit.")
+            raise RuntimeError(tr("Audioquellen sind noch nicht bereit."))
         process = QProcess(self)
-        log.info("FFmpeg-Encoder startet · Format=%s · Spuren=%d", fmt, len(tracks))
+        log.info(tr("FFmpeg-Encoder startet · Format=%s · Spuren=%d"), fmt, len(tracks))
         process.start("ffmpeg", encode_args(paths, tracks, fmt, quality))
         if not process.waitForStarted(2000):
-            log.error("FFmpeg-Encoder konnte nicht starten")
+            log.error(tr("FFmpeg-Encoder konnte nicht starten"))
             process.deleteLater()
-            raise RuntimeError("FFmpeg konnte nicht gestartet werden.")
+            raise RuntimeError(tr("FFmpeg konnte nicht gestartet werden."))
         self.encoder = process
         self.frames = 0
         self.writing = True
@@ -174,14 +176,14 @@ class Audio(QObject):
 
     def stop(self):
         if self.writing:
-            log.info("FFmpeg-Encoder finalisiert die Aufnahme · Frames=%d", self.frames)
+            log.info(tr("FFmpeg-Encoder finalisiert die Aufnahme · Frames=%d"), self.frames)
             self.writing = False
             self.encoder.closeWriteChannel()
 
     def encoder_finished(self, process, code):
         detail = bytes(process.readAllStandardError()).decode(errors="replace").strip()
         ok = code == 0 and self.frames > 0 and not self.writing
-        log.info("FFmpeg-Encoder beendet · Exit=%d · Frames=%d · Erfolg=%s", code, self.frames, ok)
+        log.info(tr("FFmpeg-Encoder beendet · Exit=%d · Frames=%d · Erfolg=%s"), code, self.frames, ok)
         self.writing = False
         self.encoder = None
         process.deleteLater()
