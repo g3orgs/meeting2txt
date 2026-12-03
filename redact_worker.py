@@ -4,8 +4,8 @@ import os
 import re
 import sys
 
-from model_cache import (REDACTION_FILES, REDACTION_REPOSITORY, REDACTION_REVISION,
-                         default_cache, redaction_snapshot as model_path)
+from session_log import diagnostic_fields
+from model_cache import default_cache, redaction_snapshot as model_path
 
 
 def event(**payload):
@@ -13,11 +13,10 @@ def event(**payload):
 
 
 def download():
-    from huggingface_hub import snapshot_download
     from transformers import Qwen2ForCausalLM  # noqa: F401 - verify runtime before transfer
+    from model_download import download_qwen
 
-    snapshot_download(REDACTION_REPOSITORY, revision=REDACTION_REVISION, allow_patterns=REDACTION_FILES,
-                      cache_dir=default_cache(), token=False)
+    download_qwen(default_cache(), event)
     if model_path(default_cache()) is None:
         raise RuntimeError("Das Bereinigungsmodell ist unvollständig.")
 
@@ -50,7 +49,7 @@ def parse_ids(answer, batch):
     return set(ids)
 
 
-def suggest(request):
+def local_generator():
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     from torch import inference_mode, set_num_threads
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -64,6 +63,27 @@ def suggest(request):
         path, local_files_only=True, trust_remote_code=False, use_safetensors=True,
         dtype="auto",
     ).eval()
+
+    def complete(messages, limit):
+        inputs = tokenizer.apply_chat_template(messages, add_generation_prompt=True,
+                                               return_tensors="pt", return_dict=True)
+        input_ids = inputs["input_ids"]
+        context = min(16384, model.config.max_position_embeddings)
+        if input_ids.shape[1] + limit > context:
+            raise ValueError("Das Transkript ist für das lokale Textmodell zu lang. Wähle einen kürzeren Ausschnitt.")
+        with inference_mode():
+            generated = model.generate(input_ids=input_ids, attention_mask=inputs["attention_mask"],
+                                       max_new_tokens=limit, do_sample=False,
+                                       pad_token_id=tokenizer.eos_token_id)
+        return tokenizer.decode(generated[0, input_ids.shape[1]:],
+                                  skip_special_tokens=True)
+    return complete
+
+
+def suggest(request, complete=None):
+    if complete is None:
+        local = local_generator()
+        complete = lambda messages: local(messages, 256)
     batches = list(make_batches(request["texts"]))
     found = set()
     skipped = 0
@@ -77,15 +97,7 @@ def suggest(request):
             {"role": "user", "content": json.dumps(
                 {"regel": request["rule"], "abschnitte": batch}, ensure_ascii=False)},
         ]
-        inputs = tokenizer.apply_chat_template(messages, add_generation_prompt=True,
-                                               return_tensors="pt", return_dict=True)
-        input_ids = inputs["input_ids"]
-        with inference_mode():
-            generated = model.generate(input_ids=input_ids, attention_mask=inputs["attention_mask"],
-                                       max_new_tokens=256, do_sample=False,
-                                       pad_token_id=tokenizer.eos_token_id)
-        answer = tokenizer.decode(generated[0, input_ids.shape[1]:],
-                                  skip_special_tokens=True)
+        answer = complete(messages)
         try:
             found.update(parse_ids(answer, batch))
         except ValueError:
@@ -101,7 +113,7 @@ if __name__ == "__main__":
         else:
             suggest(json.load(sys.stdin))
     except Exception as error:
-        event(error=str(error))
+        event(error=str(error), **diagnostic_fields(error))
         if sys.argv[1:] == ["--download"]:
             print(str(error), file=sys.stderr)
         sys.exit(1)

@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import sys
+from session_log import component
 from bisect import bisect_right
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,7 @@ from recording import Recording
 from remote_transcription import DEFAULT_SERVER_MODEL, OPENAI_MODEL, OPENAI_URL, endpoint
 from redaction_dialog import RedactionDialog
 from settings_dialog import SettingsDialog
+from text_processing_dialog import TextProcessingDialog
 from model_cache import set_cache_environment
 from speaker_names import (SPEAKER_LABEL, apply_names, load_assignments, named_srt_path,
                            names_path, save_assignments, saved_names)
@@ -38,6 +40,9 @@ FORMATS = {
     "Audacity-Textmarken (*.txt)": ("audacity", ".txt"),
 }
 RESULT_ERRORS = (ValueError, OSError, RuntimeError)
+
+
+log = component("transkription")
 
 
 def python_for_whisperx(settings):
@@ -185,8 +190,8 @@ class TranscriptDialog(QDialog):
         self.open_button.clicked.connect(self.open_srt)
         self.export_button = QPushButton("Exportieren …")
         self.export_button.clicked.connect(self.export)
-        self.redact_button = QPushButton("Private Stellen bereinigen …")
-        self.redact_button.clicked.connect(self.redact)
+        self.redact_button = QPushButton("Nacharbeit per Prompt …")
+        self.redact_button.clicked.connect(self.process_text)
         bottom.addWidget(self.open_button)
         bottom.addWidget(self.export_button)
         bottom.addWidget(self.redact_button)
@@ -207,6 +212,7 @@ class TranscriptDialog(QDialog):
         self.check_models()
 
     def check_models(self):
+        log.info("Modellstatus wird geprüft")
         python = python_for_whisperx(self.settings)
         if self.model_check:
             self.stop_model_check()
@@ -488,6 +494,7 @@ class TranscriptDialog(QDialog):
         if self.process or self.file_tasks:
             return
         backend = self.backend()
+        log.info("Auftrag angefordert · Anbieter=%s", backend)
         remote = backend in ("openai", "server")
         api_args = []
         key = ""
@@ -563,6 +570,7 @@ class TranscriptDialog(QDialog):
         self.elapsed_timer.start()
         self.controls()
         self.busy_changed.emit()
+        log.info("Worker startet · Sprecherzuordnung=%s", self.requested_speakers)
         process.start(str(python), args)
 
     def read_events(self):
@@ -584,10 +592,14 @@ class TranscriptDialog(QDialog):
                     self.preview.appendPlainText(event["text"])
                 continue
             if event["event"] == "base":
+                log.info("Basistranskript verfügbar")
                 self.reload_results()
             elif event["event"] == "error":
+                log.error("Worker meldet einen Fehler · Typ=%s · HTTP=%s",
+                          event.get("error_type", "unbekannt"), event.get("http_status") or "–")
                 self.worker_error = event["text"]
             elif event["event"] == "progress":
+                log.info("Phase · %s", event["text"])
                 self.progress_bar.setRange(0, 0)
                 self.progress_bar.setFormat(event["text"])
             self.job_status.setText(event["text"])
@@ -598,6 +610,7 @@ class TranscriptDialog(QDialog):
             self.diagnostic = (self.diagnostic + new)[-4000:]
 
     def process_error(self, error):
+        log.warning("Worker-Prozessfehler · %s", error.name)
         if error == QProcess.ProcessError.FailedToStart:
             self.worker_error = "Der Transkriptionsprozess konnte nicht gestartet werden. Bitte die Python-Umgebung prüfen."
             self.finished_job(-1)
@@ -605,6 +618,7 @@ class TranscriptDialog(QDialog):
     def finished_job(self, code, *_):
         if not self.process:
             return
+        log.info("Worker beendet · Exit=%d · Abgebrochen=%s", code, self.cancelled)
         self.read_events()
         self.read_errors()
         self.elapsed_timer.stop()
@@ -640,6 +654,7 @@ class TranscriptDialog(QDialog):
 
     def cancel(self):
         if self.process:
+            log.info("Abbruch angefordert")
             self.cancelled = True
             process = self.process
             process.terminate()
@@ -674,9 +689,28 @@ class TranscriptDialog(QDialog):
                 export_result(srt, apply_names(result, self.assignments), "srt", overwrite=True)
         self.queue_files(prepare, open_checked)
 
-    def redact(self):
+    def process_text(self):
+        log.info("Nacharbeit geöffnet")
         segments = self.display_result(self.results[self.variant.currentData()])
-        dialog = RedactionDialog(segments, python_for_whisperx(self.settings), self.settings, self)
+        python = python_for_whisperx(self.settings)
+        protected = [*self.paths, *self.files.pair(False), *self.files.pair(True),
+                     self.files.base_txt, self.files.speakers_txt, names_path(self.files),
+                     named_srt_path(self.files)]
+        if isinstance(self.source, Recording):
+            protected.append(self.source.folder / "aufnahme.json")
+        dialog = TextProcessingDialog(
+            render_result(segments, "txt"), self.settings, python,
+            self.paths[0].parent / (self.suggested_name() + " – Nacharbeit.md"),
+            {path.resolve() for path in protected},
+            lambda config: self.redact(segments, config), self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def redact(self, segments, config):
+        dialog = RedactionDialog(segments, python_for_whisperx(self.settings), self.settings, self,
+                                 remote=config if config["backend"] != "local" else None)
         try:
             if dialog.exec():
                 self.export(reviewed=(segments, dialog.selected))
@@ -721,6 +755,7 @@ class TranscriptDialog(QDialog):
                             for index, part in enumerate(segments)]
             export_result(target, segments, fmt, overwrite=exists)
         def written(_, error):
+            log.info("Export beendet · Format=%s · Erfolg=%s", fmt, not error)
             self.job_status.setText(error or f"Export gespeichert: {target}")
             if error:
                 self.reload_results()

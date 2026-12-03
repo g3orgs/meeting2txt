@@ -75,9 +75,17 @@ Die App speichert eine `.meeting2txt.srt` und den zugehörigen JSON-Zwischenstan
 
 Unter **Einstellungen → Modelle** siehst du die tatsächliche Belegung der einzelnen Modelle im gewählten Cache. Dort kannst du das Bereinigungsmodell herunterladen oder jedes Modell einzeln löschen. Gemeinsam genutzte Programme müssen ein gelöschtes Modell bei Bedarf erneut laden.
 
-### Private Stellen bereinigen
+### Nacharbeit per Prompt
 
-Öffne nach der Transkription **Private Stellen bereinigen …**. Du kannst Abschnitte von Hand auswählen oder einmalig das lokale Bereinigungsmodell **Qwen2.5 1.5B Instruct** (rund 3,1 GB) herunterladen. Gib für die automatische Suche an, was privat ist, und wähle **Lokal Vorschläge suchen**. Die Analyse läuft auf der CPU und kann bei langen Aufnahmen dauern.
+Öffne **Nacharbeit per Prompt …** im Transkriptfenster. Wähle eine Vorlage oder gib einen eigenen Arbeitsauftrag ein. Du kannst den Text vor der Verarbeitung kürzen oder ändern und das Ergebnis als bearbeitbaren Entwurf separat speichern.
+
+Unter **Einstellungen → Nacharbeit** legst du Anbieter und Standardmodell fest. Beides lässt sich im Auftragsfenster vorübergehend ändern. Lokal wird das optionale Qwen-Modell aus **Einstellungen → Modelle** verwendet. OpenAI verwendet den vorhandenen API-Schlüssel und die Responses API. Für eigene Server werden OpenAI-kompatible Chat Completions verwendet. **Modelle laden** fragt die Modellliste ab, falls der Anbieter sie bereitstellt. Eine Modell-ID kannst du auch direkt eingeben. Ein optionaler Server-Schlüssel wird über `MEETING2TXT_TEXT_SERVER_API_KEY` gesetzt und erfordert HTTPS.
+
+Vor einem Auftrag an einen Server bestätigt die App die Übertragung des angezeigten Textes und des Prompts.
+
+#### Private Stellen bereinigen
+
+Wähle die Vorlage **Private Stellen bereinigen** und öffne **Abschnitte prüfen …**. Du kannst Abschnitte von Hand auswählen oder einmalig das lokale Bereinigungsmodell **Qwen2.5 1.5B Instruct** (rund 3,1 GB) herunterladen. Gib für die automatische Suche an, was privat ist, und wähle **Lokal Vorschläge suchen**. Lokal läuft die Analyse auf der CPU und kann bei langen Aufnahmen dauern. Wenn du OpenAI oder einen eigenen Server auswählst, bestätigst du vor der Suche die Übertragung der Originalabschnitte.
 
 Prüfe die markierten und unmarkierten Abschnitte sowie die Sprechernamen. **Bereinigte Kopie exportieren …** ersetzt markierte Abschnitte im gewählten Exportformat durch `[privat]`. Originaltranskript und Tonaufnahme bleiben erhalten.
 
@@ -90,3 +98,14 @@ Der getestete Stand verwendet **WhisperX 3.8.6**, das deutsche Sprachprofil, Whi
 ## Tests
 
 In der Python-Umgebung des Recorders startet `python -m unittest discover -s tests` die Regressionstests. Der GUI-Test verwendet temporäre Aufnahmen und einen kontrollierten Ersatz für die Sprachmodelle, um Abbruch, Wiederholung, Import und Export reproduzierbar zu prüfen.
+
+
+## Sitzungslog zur Fehlersuche
+
+Unter **Einstellungen → Version** steht der Pfad des Sitzungslogs. Mit **Live-Log-Befehl kopieren** kannst du es im Terminal mitlesen. Für die zuletzt gestartete Sitzung geht auch:
+
+```sh
+tail -F -- "${XDG_STATE_HOME:-$HOME/.local/state}/meeting2txt/latest.log"
+```
+
+Jeder Start erhält eine eigene Logdatei. Die App schreibt Zeit, Komponente und Verarbeitungsschritt laufend auf die Platte. Nach einem Absturz kannst du die Datei der betroffenen Sitzung weiter lesen. Unter anderem werden Audio, Transkription, Wiedergabe, Nacharbeit und Updateprüfung protokolliert. Das Log enthält keine API-Schlüssel, Audioinhalte, Transkripttexte oder Prompts.

@@ -2,6 +2,7 @@
 import os
 import json
 import sys
+from shlex import quote
 from pathlib import Path
 from PySide6.QtCore import QProcess, Qt, QTimer
 from PySide6.QtWidgets import (
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 from cyber_button import CyberButton as QPushButton
 
+import session_log
 from speaker_names import VERSION, save_names, saved_names
 from api_credentials import save_openai_key, saved_openai_key
 from audio_formats import FORMATS, selected_format, selected_quality
@@ -19,6 +21,7 @@ from speaker_setup_dialog import SpeakerSetupDialog
 from base_model_setup_dialog import BaseModelSetupDialog, RedactionModelSetupDialog
 from model_cache import configured_cache, default_cache, delete_model
 from app_update import REPO_URL
+from text_processing_dialog import TextOptions
 from remote_transcription import DEFAULT_SERVER_MODEL, endpoint
 MODEL_LABELS = {"base": "Sprachmodell", "alignment": "Zeitstempelmodell (Deutsch)",
                 "speaker": "Sprechermodell", "redaction": "Bereinigungsmodell (Qwen)"}
@@ -44,7 +47,7 @@ class SettingsDialog(QDialog):
         root.addLayout(content, 1)
 
         self.sections = QListWidget()
-        self.sections.addItems(["Aufnahme", "Sprecher", "Modelle", "Transkription", "Darstellung", "Version", "Hilfe"])
+        self.sections.addItems(["Aufnahme", "Sprecher", "Modelle", "Transkription", "Nacharbeit", "Darstellung", "Version", "Hilfe"])
         self.sections.setFixedWidth(150)
         content.addWidget(self.sections)
         self.pages = QStackedWidget()
@@ -53,6 +56,7 @@ class SettingsDialog(QDialog):
         self.pages.addWidget(self.speaker_page())
         self.pages.addWidget(self.models_page())
         self.pages.addWidget(self.transcription_page())
+        self.pages.addWidget(self.text_page())
         self.pages.addWidget(self.appearance_page())
         self.pages.addWidget(self.version_page())
         self.pages.addWidget(self.help_page())
@@ -69,6 +73,7 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
         self.finished.connect(self.stop_model_scan)
+        self.finished.connect(self.text_options.stop)
         self.scan_cache()
 
     def speaker_page(self):
@@ -364,6 +369,20 @@ class SettingsDialog(QDialog):
         layout.addStretch()
         return page
 
+    def text_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self.text_options = TextOptions(self.settings, page, editing=True,
+                                        openai_key=lambda: self.openai_key.text().strip())
+        layout.addWidget(self.text_options)
+        hint = QLabel("Lokales Qwen-Modell unter Modelle herunterladen. OpenAI verwendet den API-Schlüssel "
+                      "aus Transkription. Für einen eigenen Server ist bei Bedarf "
+                      "MEETING2TXT_TEXT_SERVER_API_KEY über HTTPS verfügbar.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        layout.addStretch()
+        return page
+
     def audio_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -423,6 +442,16 @@ class SettingsDialog(QDialog):
         licenses = QPushButton("Lizenzen …")
         licenses.clicked.connect(self.show_licenses)
         layout.addWidget(licenses, alignment=Qt.AlignmentFlag.AlignLeft)
+        if session_log.session_path:
+            path = session_log.session_path
+            log_label = QLabel(f"Sitzungslog\n{path}")
+            log_label.setTextFormat(Qt.TextFormat.PlainText)
+            log_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            log_label.setWordWrap(True)
+            layout.addWidget(log_label)
+            copy_log = QPushButton("Live-Log-Befehl kopieren")
+            copy_log.clicked.connect(lambda: QApplication.clipboard().setText(f"tail -F -- {quote(str(path))}"))
+            layout.addWidget(copy_log, alignment=Qt.AlignmentFlag.AlignLeft)
         if self.update_window:
             row = QHBoxLayout()
             self.check_update_button = QPushButton("Nach Updates suchen")
@@ -544,6 +573,7 @@ class SettingsDialog(QDialog):
             except OSError:
                 QMessageBox.warning(self, "Transkription", "Der API-Schlüssel konnte nicht gespeichert werden.")
                 return
+        self.text_options.save()
         self.settings.setValue("transcript/backend", backend)
         self.settings.setValue("transcript/server_url", self.server_url.text().strip())
         self.settings.setValue("transcript/server_model", self.server_model.text().strip())

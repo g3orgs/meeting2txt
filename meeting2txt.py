@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 from cyber_button import CyberButton as QPushButton
 
+import session_log
 from audio import Audio, RATE, sources
 from app_update import REPO_URL
 from recording import Recording, recordings
@@ -29,6 +30,8 @@ from app_theme import apply_theme, COLORS, theme_name
 from base_model_setup_dialog import BaseModelSetupDialog
 from model_cache import configured_cache, default_cache, set_cache_environment
 
+
+log = session_log.component("app")
 
 def label(text, name=""):
     widget = QLabel(text)
@@ -96,6 +99,7 @@ class Window(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("meeting2txt")
+        log.info("Hauptfenster wird aufgebaut")
         screen = QApplication.primaryScreen()
         available = screen.availableGeometry() if screen else None
         self.resize(740, min(760, max(600, available.height() - 80)) if available else 760)
@@ -256,6 +260,7 @@ class Window(QMainWindow):
             return
         process = QProcess(self)
         self.update_check = process
+        log.info("Updateprüfung gestartet")
         self.update_status = "Suche nach neuer Version …"
         self.update_state_changed.emit()
         process.finished.connect(lambda code, _: self.update_checked(code))
@@ -282,6 +287,7 @@ class Window(QMainWindow):
         except (ValueError, KeyError, TypeError):
             self.update_status = "GitHub konnte nicht auf eine neue Version geprüft werden."
         finally:
+            log.info("Updateprüfung beendet · Exit=%d · Update gefunden=%s", code, bool(self.available_update))
             process.deleteLater()
             self.update_state_changed.emit()
 
@@ -429,6 +435,7 @@ class Window(QMainWindow):
         self.open_transcript(path)
 
     def import_into_project(self):
+        log.info("Projektimport angefordert")
         if not self.folder.text():
             self.status.setText("Bitte zuerst einen Projektordner wählen.")
             return
@@ -459,6 +466,7 @@ class Window(QMainWindow):
             self.open_transcript(recording)
 
     def open_transcript(self, source):
+        log.info("Transkriptfenster angefordert · Projektaufnahme=%s", isinstance(source, Recording))
         active = self.transcript_dialog
         if active and (active.source == source or active.process):
             active.showNormal()
@@ -480,6 +488,7 @@ class Window(QMainWindow):
             self.controls()
 
     def show_settings_menu(self):
+        log.info("Einstellungen geöffnet")
         dialog = SettingsDialog(self.settings, self, update_window=self)
         if dialog.exec():
             apply_theme(self.settings)
@@ -494,13 +503,16 @@ class Window(QMainWindow):
             self.transcript_dialog.check_models()
 
     def load_sources(self):
+        log.info("Audioquellen werden abgefragt")
         try:
             mics, outputs, mic, monitor = sources()
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
             self.audio.close_capture()
+            log.warning("Audioquellen nicht verfügbar · %s", type(error).__name__)
             self.status.setText(f"Audioquellen nicht verfügbar. {error}")
             self.controls()
             return
+        log.info("Audioquellen gefunden · Mikrofone=%d · Ausgänge=%d", len(mics), len(outputs))
         self.mic.populate(mics, mic)
         self.output.populate(outputs, monitor)
         self.preview()
@@ -581,6 +593,7 @@ class Window(QMainWindow):
             self.begin(False)
 
     def begin(self, probe):
+        log.info("Aufnahme angefordert · Tonprobe=%s", probe)
         self.stop_playback()
         entry = None
         try:
@@ -620,6 +633,7 @@ class Window(QMainWindow):
         self.controls()
 
     def finished(self, ok, detail):
+        log.log(20 if ok else 40, "Aufnahme abgeschlossen · Erfolg=%s", ok)
         entry, self.session = self.session, None
         valid = ok and all(p.is_file() and p.stat().st_size for p in entry.paths)
         if valid and self.testing:
@@ -652,6 +666,7 @@ class Window(QMainWindow):
         self.controls()
 
     def playback_finished(self, code, state):
+        log.info("Wiedergabe beendet · Exit=%d · Status=%s", code, state.name)
         if code and state == QProcess.ExitStatus.NormalExit:
             self.status.setText(bytes(self.player.readAllStandardError()).decode(errors="replace"))
         else:
@@ -704,10 +719,12 @@ class Window(QMainWindow):
         try:
             entry.delete(project)
         except (OSError, ValueError) as error:
+            log.error("Aufnahme löschen fehlgeschlagen · %s", type(error).__name__)
             self.reload_history()
             self.status.setText(f"Löschen fehlgeschlagen. {error}")
             return
         self.reload_history()
+        log.info("Aufnahme gelöscht")
         self.status.setText(f"Aufnahme gelöscht · {entry.stem}")
 
     def closeEvent(self, event):
@@ -746,6 +763,7 @@ class Window(QMainWindow):
 
 
 def main():
+    session_log.start(VERSION)
     app = QApplication(sys.argv)
     app.setApplicationName("meeting2txt")
     app.setDesktopFileName("io.github.g3orgs.meeting2txt")
@@ -755,13 +773,17 @@ def main():
     apply_theme(QSettings("meeting2txt", "recorder"), app)
     missing = [cmd for cmd in ("ffmpeg", "ffplay", "pactl") if not shutil.which(cmd)]
     if missing:
+        log.error("Start nicht möglich · fehlende Programme=%s", ", ".join(missing))
         QMessageBox.critical(None, "meeting2txt", "Bitte installieren: " + ", ".join(missing))
         return 1
     window = Window()
     window.show()
     QTimer.singleShot(0, window.check_for_update)
+    log.info("Hauptfenster bereit · Ereignisschleife startet")
     result = app.exec()
+    log.info("Ereignisschleife beendet · Exit=%d", result)
     if window.pending_update:
+        log.info("Updateinstallation wird gestartet")
         started, _ = QProcess.startDetached(*window.pending_update)
         if not started:
             QMessageBox.critical(None, "Update fehlgeschlagen", "Das Terminal konnte nicht gestartet werden.")

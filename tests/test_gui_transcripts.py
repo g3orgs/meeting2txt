@@ -30,12 +30,21 @@ class TranscriptWorkflowTest(unittest.TestCase):
             shutil.copyfile(here.parents[1] / "ANLEITUNG.md", code / "ANLEITUNG.md")
             shutil.copyfile(here.with_name("workflow_speech.py"), code / "speech.py")
             env = {**os.environ, "M2T_QA_DIR": str(root), "MEETING2TXT_WHISPERX_PYTHON": sys.executable,
-                   "XDG_CONFIG_HOME": str(root/"config"), "QT_QPA_PLATFORM": "offscreen",
+                   "XDG_CONFIG_HOME": str(root/"config"), "XDG_STATE_HOME": str(root/"state"),
+                   "QT_QPA_PLATFORM": "offscreen",
                    "PULSE_SERVER": "unix:" + str(root/"no-audio-server")}
             check = subprocess.run([sys.executable, str(here), "--exercise"], cwd=code, env=env,
                                    capture_output=True, text=True, timeout=90)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
             self.assertNotIn("Traceback (most recent call last)", check.stderr)
+            logfile = root / "state" / "meeting2txt" / "latest.log"
+            diagnostics = logfile.read_text()
+            self.assertIn("[meeting2txt.transkription] Worker startet", diagnostics)
+            self.assertIn("[meeting2txt.transkription] Phase", diagnostics)
+            self.assertIn("[meeting2txt.nacharbeit] Entwurf gespeichert", diagnostics)
+            self.assertNotIn("Nur geprüfter Text", diagnostics)
+            self.assertNotIn("Prüfung beginnt.", diagnostics)
+            self.assertEqual(logfile.stat().st_mode & 0o777, 0o600)
             screenshot = here.parents[1] / "docs" / "hauptfenster.png"
             screenshot.parent.mkdir(exist_ok=True)
             image = (root / "hauptfenster.png").read_bytes()
@@ -64,8 +73,10 @@ def exercise():
     from PySide6.QtGui import QDesktopServices
     from recording import Recording
     from redaction_dialog import RedactionDialog
+    from text_processing_dialog import REDACTION, TextJob, TextProcessingDialog
     from settings_dialog import SettingsDialog
     from speaker_names import VERSION
+    from session_log import start as start_log
     from app_theme import apply_theme
     from audio_formats import selected_format, selected_quality
     from transcripts import TranscriptFiles, load_result
@@ -75,6 +86,7 @@ def exercise():
     project.mkdir()
     traces = root / "calls.jsonl"
     failure = root / "fail_diar"
+    start_log(VERSION)
     app = QApplication([])
     window = Window()
     window.show()
@@ -266,12 +278,47 @@ def exercise():
         dialog.export_button.click()
         return dialog.result()
 
-    with patch.object(RedactionDialog, "exec", review), patch.object(
+    def choose_redaction(dialog):
+        dialog.template.setCurrentText(REDACTION)
+        dialog.run_button.click()
+        return dialog.result()
+
+    with patch.object(TextProcessingDialog, "exec", choose_redaction), patch.object(
+            RedactionDialog, "exec", review), patch.object(
             QFileDialog, "getSaveFileName", return_value=(str(redacted_srt), "SRT-Untertitel (*.srt)")):
         assert job.redact_button.isEnabled()
         job.redact_button.click()
         wait_idle(job)
     assert redacted_srt.read_text() == original_srt.decode().replace("Prüfung beginnt.", "[privat]")
+    assert job.files.base_srt.read_bytes() == original_srt
+    draft_path = root / "Nacharbeit.md"
+
+    def finish_text_request(process):
+        request = json.loads(process.payload)
+        assert request["config"]["model"] == "demo-text"
+        assert request["text"] == "Nur geprüfter Text"
+        process.completed.emit({"text": "Testentwurf"})
+
+    def review_prompt(dialog):
+        dialog.options.provider.setCurrentIndex(dialog.options.provider.findData("server"))
+        dialog.options.server.setText("http://demo:11434/v1")
+        dialog.options.model_fields["server"].setEditText("demo-text")
+        dialog.source.setPlainText("Nur geprüfter Text")
+        with patch("text_processing_dialog.confirm_send", return_value=False), patch.object(TextJob, "launch") as launch:
+            dialog.run_button.click()
+            launch.assert_not_called()
+        with patch("text_processing_dialog.confirm_send", return_value=True), patch.object(
+                TextJob, "launch", finish_text_request):
+            dialog.run_button.click()
+        assert dialog.draft.toPlainText() == "Testentwurf"
+        dialog.draft.setPlainText("Geprüfter Entwurf")
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(draft_path), "Markdown (*.md)")):
+            dialog.save_button.click()
+        return dialog.result()
+
+    with patch.object(TextProcessingDialog, "exec", review_prompt):
+        job.redact_button.click()
+    assert draft_path.read_text() == "Geprüfter Entwurf\n"
     assert job.files.base_srt.read_bytes() == original_srt
     job.close()
     app.processEvents()

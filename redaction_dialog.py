@@ -1,5 +1,6 @@
 """Review optional local suggestions and select segments for a separate export."""
 import json
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, Qt
@@ -8,19 +9,25 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
+from base_model_setup_dialog import RedactionModelSetupDialog
 from cyber_button import CyberButton as QPushButton
 from model_cache import configured_cache, default_cache
 from redact_worker import model_path
+from text_processing_dialog import confirm_send
 from transcripts import _milliseconds, _stamp
+from session_log import component
+
+log = component("bereinigung")
 
 
 class RedactionDialog(QDialog):
-    def __init__(self, segments, python, settings, parent=None):
+    def __init__(self, segments, python, settings, parent=None, *, remote=None):
         super().__init__(parent)
         self.setWindowTitle("Private Stellen bereinigen · meeting2txt")
         self.resize(820, 600)
         self.segments = segments
         self.python = python
+        self.remote = remote
         self.settings = settings
         self.cache = configured_cache(settings) or default_cache()
         self.process = None
@@ -37,16 +44,16 @@ class RedactionDialog(QDialog):
         layout.addWidget(self.rule)
         actions = QHBoxLayout()
         self.download_button = QPushButton("Modell herunterladen (3,1 GB) …")
-        self.download_button.clicked.connect(lambda: self.start(download=True))
+        self.download_button.clicked.connect(self.setup_model)
         actions.addWidget(self.download_button)
-        self.suggest_button = QPushButton("Lokal Vorschläge suchen")
-        self.suggest_button.clicked.connect(lambda: self.start(download=False))
+        self.suggest_button = QPushButton("Vorschläge suchen" if remote else "Lokal Vorschläge suchen")
+        self.suggest_button.clicked.connect(self.start)
         actions.addWidget(self.suggest_button)
         actions.addStretch()
         layout.addLayout(actions)
         self.status = QLabel(
             "Du kannst Abschnitte direkt in der Liste auswählen."
-            if self.python else
+            if self.python or self.remote else
             "Die WhisperX-Umgebung fehlt. Du kannst Abschnitte von Hand auswählen.")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -95,9 +102,9 @@ class RedactionDialog(QDialog):
     def controls(self, *_):
         idle = self.process is None
         installed = model_path(self.cache) is not None
-        self.download_button.setVisible(not installed)
+        self.download_button.setVisible(not self.remote and not installed)
         self.download_button.setEnabled(idle and self.python is not None)
-        self.suggest_button.setEnabled(idle and installed and self.python is not None
+        self.suggest_button.setEnabled(idle and bool(self.remote or (installed and self.python is not None))
                                        and bool(self.rule.text().strip()))
         self.export_button.setEnabled(idle and bool(self.marked()))
         self.cancel_button.setText("Vorgang abbrechen" if not idle else "Schließen")
@@ -107,10 +114,21 @@ class RedactionDialog(QDialog):
         if self.selected:
             self.accept()
 
-    def start(self, *, download):
+    def setup_model(self):
+        dialog = RedactionModelSetupDialog(self.python, self, cache_dir=self.cache)
+        try:
+            if dialog.exec():
+                self.status.setText("Modell bereit. Die Suche läuft offline.")
+        finally:
+            dialog.deleteLater()
+        self.controls()
+
+    def start(self):
+        if self.remote and not confirm_send(self, self.remote):
+            return
+        log.info("Bereinigung startet · Anbieter=%s", self.remote["backend"] if self.remote else "local")
         process = QProcess(self)
         self.process = process
-        self.download = download
         self.ids = None
         self.skipped = 0
         self.error = ""
@@ -118,29 +136,31 @@ class RedactionDialog(QDialog):
         environment.insert("PYTHONIOENCODING", "utf-8")
         environment.insert("HF_HUB_CACHE", str(self.cache))
         environment.insert("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+        for key in ("OPENAI_API_KEY", "MEETING2TXT_SERVER_API_KEY", "MEETING2TXT_TEXT_SERVER_API_KEY"):
+            environment.remove(key)
         process.setProcessEnvironment(environment)
         process.setStandardErrorFile(QProcess.nullDevice())
         process.readyReadStandardOutput.connect(self.read_events)
         process.finished.connect(self.completed)
         process.errorOccurred.connect(lambda error: (
             self.completed(-1) if error == QProcess.ProcessError.FailedToStart else None))
-        args = [str(Path(__file__).with_name("redact_worker.py"))]
-        if download:
-            args.append("--download")
-        else:
-            data = {"rule": self.rule.text().strip(),
-                    "texts": [segment["text"] for segment in self.segments]}
+        worker = "text_worker.py" if self.remote else "redact_worker.py"
+        args = [str(Path(__file__).with_name(worker))]
+        data = {"rule": self.rule.text().strip(),
+                "texts": [segment["text"] for segment in self.segments]}
+        if self.remote:
+            data.update(config=self.remote, operation="redact")
 
-            def send_request():
-                process.write(json.dumps(data, ensure_ascii=False).encode("utf-8"))
-                process.closeWriteChannel()
+        def send_request():
+            process.write(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+            process.closeWriteChannel()
 
-            process.started.connect(send_request)
-        self.status.setText("Modell wird heruntergeladen …" if download else "Lokales Modell wird geladen …")
+        process.started.connect(send_request)
+        self.status.setText("Text wird geprüft …")
         self.progress.setRange(0, 0)
         self.progress.show()
         self.controls()
-        process.start(str(self.python), args)
+        process.start(sys.executable if self.remote else str(self.python), args)
 
     def read_events(self):
         if not self.process:
@@ -151,6 +171,7 @@ class RedactionDialog(QDialog):
             except ValueError:
                 continue
             if "progress" in data:
+                log.info("Textblock wird geprüft · %d/%d", data["progress"], data["total"])
                 self.progress.setRange(0, data["total"])
                 self.progress.setValue(data["progress"] - 1)
                 self.status.setText(f"Prüfe Textblock {data['progress']} von {data['total']} …")
@@ -158,19 +179,20 @@ class RedactionDialog(QDialog):
                 self.ids = data["ids"]
                 self.skipped = data["skipped"]
             elif "error" in data:
+                log.error("Bereinigung meldet einen Fehler · Typ=%s · HTTP=%s",
+                          data.get("error_type", "unbekannt"), data.get("http_status") or "–")
                 self.error = data["error"]
 
     def completed(self, code, *_):
         if not self.process:
             return
+        log.info("Bereinigung beendet · Exit=%d", code)
         self.read_events()
         self.process.deleteLater()
         self.process = None
         self.progress.hide()
         if code:
             self.status.setText(self.error or "Vorgang fehlgeschlagen. Prüfe Modellumgebung und Speicher.")
-        elif self.download:
-            self.status.setText("Modell bereit. Die Suche läuft offline.")
         elif self.ids is not None:
             self.table.blockSignals(True)
             for index in self.ids:

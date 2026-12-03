@@ -2,6 +2,7 @@
 import re
 import tempfile
 import wave
+from session_log import component
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -27,6 +28,9 @@ def playback_transcript(recording):
         except (OSError, ValueError):
             return speakers
     return load_result(files, paths) or []
+
+
+log = component("wiedergabe")
 
 
 class SeekSlider(QSlider):
@@ -142,6 +146,7 @@ class PlaybackControls(QWidget):
         self.encoder.errorOccurred.connect(self.process_error)
 
     def prepare(self):
+        log.info("Audiomix wird vorbereitet")
         self.status.setText("Wiedergabe wird vorbereitet …")
         self.toggle.setEnabled(False)
         args = ["-nostdin", "-loglevel", "error", "-y"]
@@ -156,6 +161,7 @@ class PlaybackControls(QWidget):
         self.encoder.start("ffmpeg", [*args, "-vn", "-c:a", "pcm_s16le", str(self.audio_path)])
 
     def prepared(self, code, _status):
+        log.info("Audiomix beendet · Exit=%d", code)
         self.toggle.setEnabled(True)
         if code:
             self.status.setText("Wiedergabe konnte nicht vorbereitet werden.")
@@ -247,6 +253,7 @@ class PlaybackControls(QWidget):
             self.play()
 
     def play(self):
+        log.info("Wiedergabe angefordert")
         self.progress = b""
         self.play_start = self.position
         args = ["-loglevel", "error", "-stats", "-nodisp", "-autoexit",
@@ -271,6 +278,7 @@ class PlaybackControls(QWidget):
                 break
 
     def playback_finished(self, code, status):
+        log.info("Player beendet · Exit=%d · Status=%s", code, status.name)
         self.toggle.setText("Abspielen")
         if status == QProcess.ExitStatus.NormalExit:
             if code:

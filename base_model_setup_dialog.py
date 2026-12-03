@@ -1,5 +1,7 @@
 """Download the token-free transcription models on first launch or from settings."""
+import json
 import os
+from collections import deque
 import time
 from pathlib import Path
 
@@ -130,13 +132,16 @@ class BaseModelSetupDialog(QDialog):
         self.update_transfer()
         self.process.deleteLater()
         self.process = None
-        self.progress.hide()
         self.download_button.setEnabled(True)
         if code == 0:
-            self.accept()
+            self.download_succeeded()
         else:
+            self.progress.hide()
             self.stage.setText("Download oder Prüfung fehlgeschlagen. " +
                                (self.error.strip() or "Internetverbindung und Speicherplatz prüfen."))
+
+    def download_succeeded(self):
+        self.accept()
 
     def reject(self):
         self.timer.stop()
@@ -152,3 +157,66 @@ class RedactionModelSetupDialog(BaseModelSetupDialog):
     title = "Bereinigungsmodell herunterladen"
     description = ("Das optionale Modell Qwen2.5 1.5B Instruct benötigt etwa 3,1 GB. "
                    "Nach dem Download sucht es offline nach privaten Transkriptstellen.")
+
+
+    def cache_paths(self):
+        # The worker reports bytes from the active Qwen download directly.
+        return ()
+
+    def download(self):
+        now = time.monotonic()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.samples = deque([(now, 0)])
+        self.last_data = now
+        self.download_progress = None
+        super().download()
+        self.stage.setText("Verbindung wird aufgebaut und Dateigrößen werden ermittelt …")
+        self.transfer.setText("0,0 MB empfangen · 0,00 MB/s")
+        self.later_button.setText("Abbrechen")
+
+    def read_output(self):
+        if not self.process:
+            return
+        while self.process.canReadLine():
+            try:
+                progress = json.loads(bytes(self.process.readLine()))
+            except ValueError:
+                continue
+            if progress.get("stage") not in {"downloading", "checking"}:
+                continue
+            if progress["received"] > (self.download_progress or {}).get("received", 0):
+                self.last_data = time.monotonic()
+            self.download_progress = progress
+
+    def update_transfer(self):
+        now = time.monotonic()
+        progress = self.download_progress
+        received = progress["received"] if progress else 0
+        self.samples.append((now, received))
+        while len(self.samples) > 2 and now - self.samples[1][0] >= 4:
+            self.samples.popleft()
+        elapsed = max(0.1, now - self.samples[0][0])
+        rate = (received - self.samples[0][1]) / elapsed / 1_000_000
+        if progress:
+            ready, total = progress["ready"], progress["total"]
+            self.progress.setValue(min(99, 100 * ready // total))
+            self.transfer.setText((f"{ready / 1_000_000:.1f} / {total / 1_000_000:.1f} MB"
+                                   f" · {rate:.2f} MB/s").replace(".", ","))
+        if progress and progress["stage"] == "checking":
+            self.stage.setText("Empfangene Dateien werden geprüft …")
+        elif progress and now - self.last_data < 3:
+            self.stage.setText("Qwen-Modell wird heruntergeladen …")
+        elif now - self.last_data >= 3:
+            seconds = int(now - self.last_data)
+            self.stage.setText(f"Warte auf Daten vom Server · seit {seconds} s …")
+
+    def download_succeeded(self):
+        self.progress.setValue(100)
+        self.transfer.setText((f"{self.download_progress['total'] / 1_000_000:.1f} MB bereit"
+                               " · 0,00 MB/s").replace(".", ","))
+        self.stage.setText("Qwen-Modell vollständig heruntergeladen und geprüft.")
+        self.download_button.setText("Fertig")
+        self.download_button.clicked.disconnect(self.download)
+        self.download_button.clicked.connect(self.accept)
+        self.later_button.hide()

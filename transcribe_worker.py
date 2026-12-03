@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import sys
+from session_log import diagnostic_fields
 from pathlib import Path
 from cpu_limits import limit_transcription
 
@@ -37,8 +38,8 @@ def source_from_request(request):
     return Recording(Path(data["folder"]), data["stamp"], data["title"])
 
 
-def notify(event, text):
-    print(EVENT_PREFIX + json.dumps({"event": event, "text": text}, ensure_ascii=False), flush=True)
+def notify(event, text, **details):
+    print(EVENT_PREFIX + json.dumps({"event": event, "text": text, **details}, ensure_ascii=False), flush=True)
 
 
 def run(source, speakers, *, remote=None):
@@ -107,10 +108,10 @@ def main():
                       "key": os.environ.pop("MEETING2TXT_WORKER_API_KEY", "")}
         run(source_from_request(args.request), args.speakers, remote=remote)
     except ModuleNotFoundError as error:
-        notify("error", f"Der gewählten WhisperX-Umgebung fehlt das Python-Modul {error.name}.")
+        notify("error", f"Der gewählten WhisperX-Umgebung fehlt das Python-Modul {error.name}.", **diagnostic_fields(error))
         return 1
     except Exception as error:
-        notify("error", str(error).strip() or type(error).__name__)
+        notify("error", str(error).strip() or type(error).__name__, **diagnostic_fields(error))
         return 1
     return 0
 
