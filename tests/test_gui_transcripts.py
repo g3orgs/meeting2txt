@@ -36,6 +36,11 @@ class TranscriptWorkflowTest(unittest.TestCase):
                                    capture_output=True, text=True, timeout=90)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
             self.assertNotIn("Traceback (most recent call last)", check.stderr)
+            screenshot = here.parents[1] / "docs" / "hauptfenster.png"
+            screenshot.parent.mkdir(exist_ok=True)
+            image = (root / "hauptfenster.png").read_bytes()
+            if not screenshot.exists() or screenshot.read_bytes() != image:
+                screenshot.write_bytes(image)
 
 
 def media_files(directory):
@@ -61,6 +66,7 @@ def exercise():
     from redaction_dialog import RedactionDialog
     from settings_dialog import SettingsDialog
     from speaker_names import VERSION
+    from app_theme import apply_theme
     from audio_formats import selected_format, selected_quality
     from transcripts import TranscriptFiles, load_result
 
@@ -463,6 +469,34 @@ def exercise():
     assert all(path.exists() for path in sibling.paths)
     assert solo.folder.exists()
 
+    # Render a stable demo with synthetic labels and levels after the workflow checks.
+    window.settings.setValue("appearance/theme", "dark")
+    app.setStyle("Fusion")
+    apply_theme(window.settings)
+    window.resize(800, 760)
+    window.folder.setText("~/Meetings")
+    window.title.setText("Projektabstimmung")
+    window.mic.populate({"demo-mic": "USB-Headset"}, "demo-mic")
+    window.output.populate({"demo-output": "Headset-Ausgabe"}, "demo-output")
+    demo_history = (
+        "2026-12-03   09:00:00    Projektabstimmung    ·    32 min · 14,6 MB",
+        "2026-12-02   14:30:00    Teamrunde    ·    24 min · 11,2 MB",
+        "2026-12-01   10:15:00    Technik-Workshop    ·    48 min · 22,4 MB",
+    )
+    window.history.clear()
+    window.history.addItems(demo_history)
+    window.history.setCurrentRow(0)
+    window.audio.ready = True
+    window.controls()
+    for action in (window.transcribe_button, window.rename, window.delete_button):
+        action.setEnabled(True)
+    window.update_link.hide()
+    window.status.setText("Bereit zur Aufnahme.")
+    app.processEvents()
+    for source, level in ((window.mic, -16), (window.output, -23)):
+        source.appearance = "dark"
+        source.display(level)
+    assert window.grab().save(str(root / "hauptfenster.png"), "PNG")
     window.close()
     app.processEvents()
 

@@ -29,7 +29,7 @@ jobs:
           name="meeting2txt-$version"
           grep -Fxq "**Aktuelle Version: $version**" README.md
           git archive --format=tar.gz --prefix="$name/" --output="$RUNNER_TEMP/$name.tar.gz" "$GITHUB_SHA" -- \
-            '*.py' '*.sh' '*.svg' LICENSE THIRD_PARTY_NOTICES.md README.md ANLEITUNG.md requirements.txt
+            '*.py' '*.sh' '*.svg' LICENSE THIRD_PARTY_NOTICES.md README.md ANLEITUNG.md requirements.txt docs/hauptfenster.png
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
           test -s "$RUNNER_TEMP/$name/LICENSE"
           test -s "$RUNNER_TEMP/$name/THIRD_PARTY_NOTICES.md"
