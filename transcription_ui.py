@@ -29,9 +29,9 @@ from settings_dialog import SettingsDialog
 from text_processing_dialog import TextProcessingDialog
 from model_cache import set_cache_environment
 from speaker_names import (SPEAKER_LABEL, apply_names, load_assignments, named_srt_path,
-                           names_path, save_assignments, saved_names)
+                           names_path, refresh_speaker_exports, save_assignments, saved_names)
 from transcribe_worker import EVENT_PREFIX, request_for, source_details
-from transcripts import export_result, load_result, render_result, source_fingerprint
+from transcripts import export_result, load_result, read_srt, render_result, source_fingerprint
 
 FORMATS = {
     "Lesbarer Text (*.txt)": ("txt", ".txt"),
@@ -266,7 +266,10 @@ class TranscriptDialog(QDialog):
     def initial_results(self, error):
         self.speakers.setChecked(True in self.results)
         if not error:
-            self.job_status.setText("Gespeichertes Transkript geladen." if self.results else "Bereit zur Transkription.")
+            if isinstance(self.variant.currentData(), str):
+                self.job_status.setText("Vorhandene SRT angezeigt. Die Zuordnung zur Audioaufnahme ist nicht verifiziert.")
+            else:
+                self.job_status.setText("Gespeichertes Transkript geladen." if self.results else "Bereit zur Transkription.")
 
     def queue_files(self, action, finished):
         # Fingerprinting a large import on a network drive must not stall the recorder.
@@ -323,18 +326,49 @@ class TranscriptDialog(QDialog):
                 enriched = load_result(self.files, self.paths, speakers=True, verified_sources=fingerprint)
                 if enriched is not None:
                     results[True] = enriched
+                    try:
+                        refresh_speaker_exports(self.files, enriched)
+                    except (OSError, ValueError) as exc:
+                        log.warning("Sprecherexport konnte nicht aktualisiert werden · Fehler=%s", type(exc).__name__)
         except RESULT_ERRORS as exc:
             error = str(exc)
+        if not results:
+            for path in self.subtitle_candidates():
+                try:
+                    results[str(path)] = read_srt(path)
+                except (OSError, ValueError):
+                    continue
+            if results:
+                log.info("Vorhandene SRT zur Vorschau geladen · Dateien=%d", len(results))
+                error = ""
         return results, error
+
+    def subtitle_candidates(self):
+        ordered = [named_srt_path(self.files), self.files.speakers_srt, self.files.base_srt]
+        if isinstance(self.source, Recording):
+            folder = self.source.folder
+            stem = self.source.stem
+            dedicated = folder.name == stem
+            if folder.is_dir():
+                ordered.extend(path for path in sorted(folder.iterdir())
+                               if path.suffix.lower() == ".srt" and (
+                                   dedicated or path.stem == stem or path.name.startswith(stem + " – ")))
+        else:
+            ordered.append(self.source.with_suffix(".srt"))
+        return dict.fromkeys(ordered)
 
     def reload_results(self, prefer_speakers=False, finished=None, verify_audio=False):
         def display(payload, error):
             self.results, issue = payload if payload is not None else ({}, error)
             self.variant.blockSignals(True)
             self.variant.clear()
-            for enriched in self.results:
-                self.variant.addItem("Mit Sprecherzuordnung" if enriched else "Basistranskript", enriched)
-            self.variant.setCurrentIndex(1 if prefer_speakers and True in self.results else 0)
+            for variant in self.results:
+                if isinstance(variant, str):
+                    label = f"SRT · {Path(variant).name}"
+                else:
+                    label = "Mit Sprecherzuordnung" if variant else "Basistranskript"
+                self.variant.addItem(label, variant)
+            self.variant.setCurrentIndex(self.variant.findData(True) if prefer_speakers and True in self.results else 0)
             self.variant.blockSignals(False)
             self.variant.setVisible(bool(self.results))
             self.show_variant()
@@ -398,7 +432,7 @@ class TranscriptDialog(QDialog):
             self.preview.ensureCursorVisible()
 
     def display_result(self, result):
-        return apply_names(result, self.assignments) if self.variant.currentData() else result
+        return apply_names(result, self.assignments) if self.variant.currentData() is True else result
 
     def update_speaker_choices(self):
         while self.speaker_panel.count():
@@ -444,14 +478,16 @@ class TranscriptDialog(QDialog):
             updated.pop(speaker, None)
         try:
             save_assignments(self.files, updated)
-            if updated:
-                export_result(named_srt_path(self.files),
-                              apply_names(self.results[True], updated), "srt", overwrite=True)
         except OSError as error:
             self.job_status.setText(str(error))
+            self.update_speaker_choices()
             return
         self.assignments = updated
         self.render_preview()
+        try:
+            refresh_speaker_exports(self.files, self.results[True])
+        except (OSError, ValueError) as error:
+            self.job_status.setText(f"Sprecherzuordnung gespeichert. Export konnte nicht aktualisiert werden. {error}")
 
     def show_elapsed(self):
         minutes, seconds = divmod(self.elapsed.elapsed() // 1000, 60)
@@ -673,11 +709,16 @@ class TranscriptDialog(QDialog):
             self.controls()
 
     def selected_srt(self):
-        if self.variant.currentData() and self.assignments:
+        variant = self.variant.currentData()
+        if isinstance(variant, str):
+            return Path(variant)
+        if variant is True and self.assignments:
             return named_srt_path(self.files)
-        return self.files.speakers_srt if self.variant.currentData() else self.files.base_srt
+        return self.files.speakers_srt if variant is True else self.files.base_srt
 
     def current_result(self, enriched):
+        if isinstance(enriched, str):
+            return read_srt(enriched)
         # An external editor or another recorder may have replaced a source since opening.
         fingerprint = source_fingerprint(self.paths, refresh=True)
         result = load_result(self.files, self.paths, speakers=enriched, verified_sources=fingerprint)
@@ -686,7 +727,7 @@ class TranscriptDialog(QDialog):
         return result
 
     def open_srt(self):
-        enriched, srt = bool(self.variant.currentData()), self.selected_srt()
+        enriched, srt = self.variant.currentData(), self.selected_srt()
         def open_checked(_, error):
             if error:
                 self.job_status.setText(error)
@@ -695,8 +736,8 @@ class TranscriptDialog(QDialog):
                 self.job_status.setText(f"SRT konnte nicht geöffnet werden: {srt}")
         def prepare():
             result = self.current_result(enriched)
-            if enriched and self.assignments:
-                export_result(srt, apply_names(result, self.assignments), "srt", overwrite=True)
+            if enriched is True and self.assignments:
+                refresh_speaker_exports(self.files, result)
         self.queue_files(prepare, open_checked)
 
     def process_text(self):
@@ -706,6 +747,7 @@ class TranscriptDialog(QDialog):
         protected = [*self.paths, *self.files.pair(False), *self.files.pair(True),
                      self.files.base_txt, self.files.speakers_txt, names_path(self.files),
                      named_srt_path(self.files)]
+        protected.extend(Path(variant) for variant in self.results if isinstance(variant, str))
         if isinstance(self.source, Recording):
             protected.append(self.source.folder / "aufnahme.json")
         dialog = TextProcessingDialog(
@@ -743,6 +785,7 @@ class TranscriptDialog(QDialog):
                          self.files.base_srt, self.files.speakers_srt,
                          self.files.base_txt, self.files.speakers_txt, names_path(self.files),
                          named_srt_path(self.files)]
+            protected.extend(Path(variant) for variant in self.results if isinstance(variant, str))
             if target.resolve() in (p.resolve() for p in protected):
                 raise ValueError("Dieser Dateiname gehört zur Aufnahme. Bitte einen anderen Exportnamen wählen.")
             exists = target.exists()
@@ -753,8 +796,8 @@ class TranscriptDialog(QDialog):
         except RESULT_ERRORS as error:
             self.job_status.setText(str(error))
             return
-        enriched = bool(self.variant.currentData())
-        mapping = dict(self.assignments) if enriched else {}
+        enriched = self.variant.currentData()
+        mapping = dict(self.assignments) if enriched is True else {}
         def write():
             segments = apply_names(self.current_result(enriched), mapping)
             if reviewed:
@@ -776,7 +819,7 @@ class TranscriptDialog(QDialog):
             name = self.source.stem
         else:
             name = self.source.stem
-        return name + (" – Sprecher" if self.variant.currentData() else " – Transkript")
+        return name + (" – Sprecher" if self.variant.currentData() is True else " – Transkript")
 
     def reject(self):
         if self.process:

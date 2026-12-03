@@ -10,6 +10,7 @@ import html
 import json
 import math
 import os
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import uuid
@@ -133,25 +134,24 @@ _cached_hash = lru_cache(maxsize=32)(_hash_file)
 def _signature(path, known=None, *, refresh=False, verify_changes=False):
     for _ in range(3):
         stat = path.stat()
-        checksum = None
-        if _cifs(stat.st_dev):
-            # Some SMB servers briefly advertise the previous metadata for new
-            # bytes following an in-place edit. Small files are cheap to verify.
-            small = stat.st_size <= 1024 * 1024
-            if not refresh and not small and known and known.sha256 and known.same_stat(stat):
-                checksum = known.sha256
-            else:
-                try:
-                    read_hash = _hash_file if small or refresh or verify_changes else _cached_hash
-                    checksum = read_hash(path, _stat_key(stat))
-                except InterruptedError:
-                    continue
+        remote = _cifs(stat.st_dev)
+        # SMB can temporarily report old metadata after edits. Preserve the
+        # stricter checks there, while storing content hashes on every filesystem.
+        direct = refresh or stat.st_size <= 1024 * 1024 or (remote and verify_changes)
+        if not direct and known and known.sha256 and known.same_stat(stat):
+            checksum = known.sha256
+        else:
+            try:
+                read_hash = _hash_file if direct else _cached_hash
+                checksum = read_hash(path, _stat_key(stat))
+            except InterruptedError:
+                continue
         return _Signature(stat.st_size, stat.st_mtime_ns, stat.st_ino, checksum, stat.st_ctime_ns)
     raise RuntimeError("Die Audioquelle ändert sich noch. Bitte erneut versuchen.")
 
 
 def source_fingerprint(paths, *, refresh=False):
-    """Use refresh=True to verify remote audio bytes for an explicit user action."""
+    """Use refresh=True to verify audio bytes directly for an explicit user action."""
     return tuple(_signature(Path(path), refresh=refresh) for path in paths)
 
 
@@ -204,6 +204,40 @@ def _stamp(milliseconds):
     minutes, seconds = divmod(total, 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours:02}:{minutes:02}:{seconds:02},{ms:03}"
+
+
+_SRT_TIMING = re.compile(
+    r"(?P<start>\d+:\d{2}:\d{2}[,.]\d{3})[ \t]+-->[ \t]+"
+    r"(?P<end>\d+:\d{2}:\d{2}[,.]\d{3})(?:[ \t].*)?"
+)
+
+
+def read_srt(path):
+    """Read an existing subtitle export without registering it as a checkpoint."""
+    text = Path(path).read_text(encoding="utf-8-sig")
+
+    def seconds(stamp):
+        hours, minutes, remainder = stamp.replace(",", ".").split(":")
+        return int(hours) * 3600 + int(minutes) * 60 + float(remainder)
+
+    segments = []
+    for block in re.split(r"\n[ \t]*\n", text.strip()):
+        lines = block.splitlines()
+        if lines and lines[0].strip().isdigit():
+            lines = lines[1:]
+        if len(lines) < 2:
+            continue
+        match = _SRT_TIMING.fullmatch(lines[0].strip())
+        if not match:
+            continue
+        start, end = seconds(match["start"]), seconds(match["end"])
+        body = " ".join(line.strip() for line in lines[1:]).strip()
+        if body and end >= start:
+            segments.append({"start": start, "end": end, "text": body,
+                             "speaker": "", "track": 0, "words": []})
+    if not segments:
+        raise ValueError(f"Keine lesbaren Untertitel in {Path(path).name}.")
+    return segments
 
 
 def render_result(segments, fmt):
@@ -374,6 +408,14 @@ def load_result(files, paths, *, speakers=False, verified_sources=None, with_rev
             if digest is None or (digest != doc["srt_sha256"] and digest == doc.get("previous_srt_sha256")):
                 export_result(srt, doc["segments"], "srt", overwrite=digest is not None)
             _finish_publication(path, doc)
+            if any(not source.sha256 for source in _stored_signatures(doc)):
+                # Older results may lack hashes. Upgrade only after the old
+                # signature matched, keeping the base/speaker revision link.
+                doc["sources"] = list(map(astuple, signature))
+                try:
+                    _write_document(path, doc, overwrite=True)
+                except OSError:
+                    pass  # Existing results are still usable on read-only media.
             if with_revision:
                 return doc["segments"], doc["revision"]
             return doc["segments"]

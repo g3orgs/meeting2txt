@@ -76,7 +76,7 @@ def exercise():
     from redaction_dialog import RedactionDialog
     from text_processing_dialog import REDACTION, TextJob, TextProcessingDialog
     from settings_dialog import SettingsDialog
-    from speaker_names import VERSION
+    from speaker_names import VERSION, named_srt_path, save_names
     from session_log import start as start_log
     from app_theme import apply_theme
     from audio_formats import selected_format, selected_quality
@@ -426,6 +426,17 @@ def exercise():
     assert "Sprecher 1" in files.speakers_txt.read_text(encoding="utf-8")
     enriched_export = check_exports(job, "Mit-Sprechern")
     assert "Ich" in enriched_export and "Sprecher 1" in enriched_export
+    save_names(window.settings, ["Mara"])
+    job.update_speaker_choices()
+    combo = job.speaker_boxes["Sprecher 1"]
+    combo.setCurrentIndex(combo.findData("Mara"))
+    assert "Mara:" in files.speakers_txt.read_text(encoding="utf-8")
+    assert "Mara:" in named_srt_path(files).read_text(encoding="utf-8")
+    assert "Mara:" in check_exports(job, "Mit-Namen")
+    combo.setCurrentIndex(0)
+    assert "Sprecher 1:" in files.speakers_txt.read_text(encoding="utf-8")
+    assert "Sprecher 1:" in named_srt_path(files).read_text(encoding="utf-8")
+    combo.setCurrentIndex(combo.findData("Mara"))
     job.variant.setCurrentIndex(job.variant.findData(False))
     assert "Gespräch" in job.preview.toPlainText() and "Sprecher 1" not in job.preview.toPlainText()
     job.close()
@@ -439,6 +450,7 @@ def exercise():
     assert moved.base_srt.read_bytes() == base
     assert not files.base_srt.exists()
     assert moved.base_txt.exists() and moved.speakers_txt.exists()
+    assert "Mara:" in moved.speakers_txt.read_text(encoding="utf-8")
     assert not files.base_txt.exists() and not files.speakers_txt.exists()
     assert load_result(moved, new_entry.paths) and load_result(moved, new_entry.paths, speakers=True)
     # A new input at the same path makes both previously derived results stale.
@@ -446,6 +458,17 @@ def exercise():
         replaced.write(b"changed audio")
     assert load_result(moved, new_entry.paths) is None
     assert load_result(moved, new_entry.paths, speakers=True) is None
+    saved_srt = named_srt_path(moved).read_bytes()
+    window.transcribe_button.click()
+    job = window.transcript_dialog
+    wait_idle(job)
+    assert "Mara:" in job.preview.toPlainText()
+    assert job.selected_srt() == named_srt_path(moved)
+    assert "nicht verifiziert" in job.job_status.text()
+    assert "Mara:" in check_exports(job, "Aus-SRT")
+    assert named_srt_path(moved).read_bytes() == saved_srt
+    job.close()
+    app.processEvents()
     # Cancelling ASR before a checkpoint must discard the live draft.
     fresh = root / "Abbruch.wav"
     shutil.copyfile(originals[0], fresh)

@@ -3,9 +3,9 @@ import json
 import re
 from pathlib import Path
 
-from transcripts import _atomic_write, directory_lock
+from transcripts import _atomic_write, directory_lock, render_result
 
-VERSION = "4.0.15"
+VERSION = "4.0.18"
 SPEAKER_LABEL = re.compile(r"Sprecher [1-9][0-9]*\Z")
 
 
@@ -57,3 +57,19 @@ def save_assignments(files, mapping):
 def apply_names(segments, mapping):
     return [{**segment, "speaker": mapping.get(segment["speaker"], segment["speaker"])}
             for segment in segments]
+
+
+def refresh_speaker_exports(files, segments):
+    """Update app-generated views while keeping the original speaker IDs."""
+    with directory_lock(files.prefix.parent):
+        mapping = load_assignments(files)
+        named = apply_names(segments, mapping)
+        outputs = [(files.speakers_txt, "txt")]
+        srt = named_srt_path(files)
+        if mapping or srt.exists():
+            outputs.append((srt, "srt"))
+        for path, fmt in outputs:
+            content = render_result(named, fmt).encode("utf-8")
+            if not path.is_symlink() and path.is_file() and path.read_bytes() == content:
+                continue
+            _atomic_write(path, content, overwrite=True)

@@ -67,6 +67,18 @@ class TranscriptFileTest(unittest.TestCase):
             save_result(self.files, self.paths, self.lines, expected_sources=before)
         self.assertIsNone(load_result(self.files, self.paths))
 
+    def test_copied_audio_reuses_transcript_and_speaker_revision(self):
+        save_result(self.files, self.paths, self.lines)
+        _, revision = load_result(self.files, self.paths, with_revision=True)
+        save_result(self.files, self.paths, self.lines, speakers=True, expected_base_revision=revision)
+        copied = self.audio.with_name("copy" + self.audio.suffix)
+        copied.write_bytes(self.audio.read_bytes())
+        self.assertNotEqual(copied.stat().st_ino, self.audio.stat().st_ino)
+        self.assertEqual(load_result(self.files, [copied], with_revision=True), (self.lines, revision))
+        self.assertEqual(load_result(self.files, [copied], speakers=True), self.lines)
+        copied.write_bytes(b"X" * copied.stat().st_size)
+        self.assertIsNone(load_result(self.files, [copied]))
+
     def test_interrupted_srt_publish_repairs_on_load(self):
         save_result(self.files, self.paths, self.lines)
         older = self.files.base_srt.read_bytes()

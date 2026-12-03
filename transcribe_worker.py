@@ -8,6 +8,7 @@ from pathlib import Path
 from cpu_limits import limit_transcription
 
 from recording import Recording
+from speaker_names import refresh_speaker_exports
 from transcripts import TranscriptFiles, export_result, load_result, render_result, save_result, source_fingerprint
 
 AUDIO_EXTENSIONS = {".flac", ".wav", ".ogg", ".opus", ".mp3"}
@@ -89,7 +90,7 @@ def run(source, speakers, *, remote=None):
     if speakers:
         enriched = load_result(files, paths, speakers=True, verified_sources=fingerprint)
         if enriched is not None:
-            export_result(files.speakers_txt, enriched, "txt", overwrite=True)
+            refresh_speaker_exports(files, enriched)
 
 
 def main():
