@@ -58,9 +58,11 @@ else
 fi
 
 targets=("$data_dir" "$config_dir/recorder.conf" "$config_dir/openai-api-key"
+         "$config_dir/server-api-key" "$config_dir/text-server-api-key"
          "$(dirname "$data_dir")/applications/io.github.g3orgs.meeting2txt.desktop")
 labels=("Programm, Umgebungen und Installationsprotokoll" "Globale Einstellungen"
-        "OpenAI API-Schlüssel" "Desktop-Menüeintrag")
+        "OpenAI API-Schlüssel" "Server-API-Schlüssel (Transkription)"
+        "Server-API-Schlüssel (Nacharbeit)" "Desktop-Menüeintrag")
 if (( ! keep_models )); then
     targets+=("$hf_hub/models--Systran--faster-whisper-small"
               "$hf_hub/models--pyannote--speaker-diarization-community-1"

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from api_credentials import saved_openai_key
+from api_credentials import save_api_key, saved_api_key, saved_openai_key
 from cyber_button import CyberButton as QPushButton
 from i18n import tr
 from session_log import component
@@ -99,6 +99,20 @@ class TextOptions(QWidget):
             form.addRow(tr("Serveradresse"), self.server)
         else:
             self.server.hide()
+        self.server_key = None
+        if editing:
+            self.server_key = QLineEdit(self)
+            self.server_key.setEchoMode(QLineEdit.EchoMode.Password)
+            self.server_key.setPlaceholderText(tr("Optional über MEETING2TXT_TEXT_SERVER_API_KEY"))
+            self.server_key_hint = QLabel(tr("Zum Entfernen das Feld leeren und speichern."))
+            self.server_key_hint.setWordWrap(True)
+            try:
+                self.server_key.setText(saved_api_key(settings, "text-server"))
+            except (OSError, UnicodeError):
+                self.server_key.setEnabled(False)
+                self.server_key_hint.setText(tr("Der gespeicherte API-Schlüssel konnte nicht gelesen werden."))
+            form.addRow(tr("Server-API-Schlüssel (optional)"), self.server_key)
+            form.addRow(self.server_key_hint)
         self.models = QStackedWidget()
         self.models.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.model_fields = {}
@@ -129,6 +143,8 @@ class TextOptions(QWidget):
         self.models.setCurrentIndex(self.provider.currentIndex())
         if self.editing:
             self.form.setRowVisible(self.server, backend == "server")
+            self.form.setRowVisible(self.server_key, backend == "server")
+            self.form.setRowVisible(self.server_key_hint, backend == "server")
         self.load.setEnabled(self.job is None and backend != "local")
 
     def config(self, *, discovery=False):
@@ -148,7 +164,12 @@ class TextOptions(QWidget):
         else:
             url = self.server.text().strip()
             endpoint(url)
-            key = os.environ.get("MEETING2TXT_TEXT_SERVER_API_KEY", "").strip()
+            try:
+                candidate = (self.server_key.text().strip() if self.editing and self.server_key.isEnabled()
+                             else saved_api_key(self.settings, "text-server"))
+            except (OSError, UnicodeError):
+                raise ValueError(tr("Der gespeicherte API-Schlüssel konnte nicht gelesen werden.")) from None
+            key = candidate or os.environ.get("MEETING2TXT_TEXT_SERVER_API_KEY", "").strip()
             config.update(url=url, key=key)
         return config
 
@@ -190,6 +211,8 @@ class TextOptions(QWidget):
             job.deleteLater()
 
     def save(self):
+        if self.editing and self.server_key.isEnabled() and self.server_key.isModified():
+            save_api_key(self.settings, "text-server", self.server_key.text().strip())
         self.settings.setValue("text/backend", self.provider.currentData())
         self.settings.setValue("text/server_url", self.server.text().strip())
         for backend in ("openai", "server"):

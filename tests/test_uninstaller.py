@@ -37,6 +37,10 @@ class UninstallerTest(unittest.TestCase):
         self.settings = self.config / "meeting2txt/recorder.conf"
         self.settings.parent.mkdir(parents=True)
         self.settings.write_text("settings")
+        self.credentials = [self.settings.with_name(name) for name in
+                            ("openai-api-key", "server-api-key", "text-server-api-key")]
+        for credential in self.credentials:
+            credential.write_text("test-secret")
         self.model = self.cache / "huggingface/hub/models--Systran--faster-whisper-small"
         self.model.mkdir(parents=True)
         self.other_model = self.cache / "huggingface/hub/models--Other--shared"
@@ -56,9 +60,11 @@ class UninstallerTest(unittest.TestCase):
         preview = self.run_script("--dry-run")
         self.assertEqual(preview.returncode, 0, preview.stderr)
         self.assertTrue(self.app.exists() and self.launcher.is_symlink())
+        self.assertTrue(all(path.exists() for path in self.credentials))
         removed = self.run_script("--yes")
         self.assertEqual(removed.returncode, 0, removed.stderr)
         self.assertFalse(self.app.exists() or self.settings.exists() or self.model.exists())
+        self.assertTrue(all(not path.exists() for path in self.credentials))
         self.assertFalse(self.launcher.exists() or self.launcher.is_symlink())
         self.assertTrue(self.project.exists() and self.other_model.exists())
 

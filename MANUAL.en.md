@@ -59,9 +59,9 @@ Under **Settings → Transcription**, select one provider and save. This applies
 |---|---|
 | Local WhisperX (default) | Audio and processing stay on this computer. Install the base models first. |
 | OpenAI API | Enter your OpenAI API key. The app uses `whisper-1` with timestamps. If the field is empty, the app can use `OPENAI_API_KEY` from its launch environment. Usage is billed to the API account. |
-| Your own OpenAI-compatible server | Set the base URL including `/v1`, for example `http://spark:8000/v1`, and the model ID served there. A server such as vLLM on a DGX Spark must support `POST /v1/audio/transcriptions` and return segment timestamps with `verbose_json`. If the server requires a bearer token, use HTTPS and supply `MEETING2TXT_SERVER_API_KEY` in the app environment. |
+| Your own OpenAI-compatible server | Set the base URL including `/v1`, for example `http://spark:8000/v1`, and the model ID served there. A server such as vLLM on a DGX Spark must support `POST /v1/audio/transcriptions` and return segment timestamps with `verbose_json`. If authentication is required, enter the key in **Server API key (optional)** and use an HTTPS address. Otherwise, leave the field empty. If it is empty, the app can use `MEETING2TXT_SERVER_API_KEY` from its launch environment. The key is sent as a bearer token and stored separately from the OpenAI key. |
 
-To stop using OpenAI, select another provider and save. To remove the saved key, clear its field and save. The key is kept in a separate, unencrypted, user-only file. If you also supplied it through `OPENAI_API_KEY`, remove that variable from the launch environment when appropriate.
+To stop using OpenAI, select another provider and save. To remove a saved key, clear its field and save. Each key is kept in a separate, unencrypted file accessible only to your user. If you also supplied it through an environment variable, remove that variable from the launch environment when appropriate.
 
 The app shows the destination for confirmation before sending audio. It processes long recordings in chunks and keeps the microphone and call tracks separate. To identify speakers later, switch back to local WhisperX and use the saved base transcript.
 
@@ -101,7 +101,7 @@ When reopening a recording, meeting2txt loads its saved results. If you move a p
 
 Choose **Process with a prompt …** in the transcript window. Select a template for minutes or a list of tasks and decisions, or enter your own prompt. You can shorten or edit the input text before processing, then review and save the editable draft separately.
 
-Choose a provider and default model under **Settings → Text processing**. You can override both for an individual job. The local option uses the optional Qwen model from **Settings → Models**. OpenAI uses your saved API key and the Responses API. Custom servers use the OpenAI-compatible Chat Completions endpoint. Enter the model ID directly or click **Load models** if the provider offers a model list. If your server needs a key, set `MEETING2TXT_TEXT_SERVER_API_KEY` and use HTTPS.
+Choose a provider and default model under **Settings → Text processing**. You can override both for an individual job. The local option uses the optional Qwen model from **Settings → Models**. OpenAI uses your saved API key and the Responses API. Custom servers use the OpenAI-compatible Chat Completions endpoint. If your server needs authentication, enter its key in **Server API key (optional)**; otherwise, leave it empty. It is stored separately from the OpenAI and transcription keys. The entered key applies immediately to **Load models**, and after saving to text processing and private-passage detection. Enter the model ID directly or click **Load models** if the provider offers a model list. If the key field is empty, the app can use `MEETING2TXT_TEXT_SERVER_API_KEY` from its launch environment. Keys are sent as bearer tokens and require HTTPS. Clear the field and save to remove a stored key.
 
 Before a remote job, the app asks you to confirm sending the displayed text and prompt to the selected provider.
 

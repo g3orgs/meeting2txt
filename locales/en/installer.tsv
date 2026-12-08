@@ -61,6 +61,8 @@ Kein geeignetes Python gefunden (benötigt: 3.10 bis 3.13).	No suitable Python f
 Modellprüfung fehlt: %s	Model check missing: %s
 Ohne Terminal bitte --yes angeben oder --dry-run verwenden.	Without a terminal, use --yes or --dry-run.
 OpenAI API-Schlüssel	OpenAI API key
+Server-API-Schlüssel (Transkription)	Server API key (transcription)
+Server-API-Schlüssel (Nacharbeit)	Server API key (text processing)
 Paketversion fehlt oder ist ungültig. Bitte das vollständige Projektarchiv entpacken.	Missing or invalid package version. Extract the complete project archive.
 Programm, Umgebungen und Installationsprotokoll	Application, environments and installation log
 Programmdateien vorbereiten	Prepare application files

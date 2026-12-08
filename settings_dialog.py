@@ -16,7 +16,7 @@ from cyber_button import CyberButton as QPushButton
 import session_log
 from i18n import available_languages, format_number, get_language, set_language, tr
 from speaker_names import VERSION, save_names, saved_names
-from api_credentials import save_openai_key, saved_openai_key
+from api_credentials import save_api_key, saved_api_key
 from audio_formats import FORMATS, selected_format, selected_quality
 from app_theme import apply_theme, theme_name
 from speaker_setup_dialog import SpeakerSetupDialog
@@ -331,15 +331,14 @@ class SettingsDialog(QDialog):
         layout.addWidget(key_label)
         layout.addWidget(self.openai_key)
         try:
-            self.openai_key.setText(saved_openai_key(self.settings))
+            self.openai_key.setText(saved_api_key(self.settings, "openai"))
         except (OSError, UnicodeError):
             self.openai_key.setEnabled(False)
             layout.addWidget(QLabel(tr("Der gespeicherte API-Schlüssel konnte nicht gelesen werden.")))
         key_hint = QLabel(tr("Zum Entfernen das Feld leeren und speichern."))
         layout.addWidget(key_hint)
         add_backend("server", tr("Eigener Server · OpenAI-kompatibel"),
-                    tr("Der Server muss Segment-Zeitstempel liefern. Bei Bedarf "
-                    "MEETING2TXT_SERVER_API_KEY setzen und HTTPS verwenden."))
+                    tr("Der Server muss Segment-Zeitstempel liefern. Ein optionaler API-Schlüssel erfordert HTTPS."))
         radios.get(selected, radios["local"]).setChecked(True)
 
         self.server_url = QLineEdit(self.settings.value("transcript/server_url", "", type=str))
@@ -351,6 +350,19 @@ class SettingsDialog(QDialog):
         model_label.setBuddy(self.server_model)
         for widget in (url_label, self.server_url, model_label, self.server_model):
             layout.addWidget(widget)
+        self.server_key = QLineEdit()
+        self.server_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.server_key.setPlaceholderText(tr("Optional über MEETING2TXT_SERVER_API_KEY"))
+        server_key_label = QLabel(tr("Server-API-Schlüssel (optional)"))
+        server_key_label.setBuddy(self.server_key)
+        layout.addWidget(server_key_label)
+        layout.addWidget(self.server_key)
+        try:
+            self.server_key.setText(saved_api_key(self.settings, "server"))
+        except (OSError, UnicodeError):
+            self.server_key.setEnabled(False)
+            layout.addWidget(QLabel(tr("Der gespeicherte API-Schlüssel konnte nicht gelesen werden.")))
+        layout.addWidget(QLabel(tr("Zum Entfernen das Feld leeren und speichern.")))
         layout.addStretch()
         return page
 
@@ -361,8 +373,7 @@ class SettingsDialog(QDialog):
                                         openai_key=lambda: self.openai_key.text().strip())
         layout.addWidget(self.text_options)
         hint = QLabel(tr("Lokales Qwen-Modell unter Modelle herunterladen. OpenAI verwendet den API-Schlüssel "
-                      "aus Transkription. Für einen eigenen Server ist bei Bedarf "
-                      "MEETING2TXT_TEXT_SERVER_API_KEY über HTTPS verfügbar."))
+                      "aus Transkription. Server-Schlüssel erfordern HTTPS."))
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addStretch()
@@ -638,13 +649,18 @@ class SettingsDialog(QDialog):
             except ValueError as error:
                 QMessageBox.warning(self, tr("Transkription"), str(error))
                 return
-        if self.openai_key.isEnabled() and self.openai_key.isModified():
-            try:
-                save_openai_key(self.settings, self.openai_key.text().strip())
-            except OSError:
-                QMessageBox.warning(self, tr("Transkription"), tr("Der API-Schlüssel konnte nicht gespeichert werden."))
-                return
-        self.text_options.save()
+        for field, provider in ((self.openai_key, "openai"), (self.server_key, "server")):
+            if field.isEnabled() and field.isModified():
+                try:
+                    save_api_key(self.settings, provider, field.text().strip())
+                except OSError:
+                    QMessageBox.warning(self, tr("Transkription"), tr("Der API-Schlüssel konnte nicht gespeichert werden."))
+                    return
+        try:
+            self.text_options.save()
+        except OSError:
+            QMessageBox.warning(self, tr("Nacharbeit"), tr("Der API-Schlüssel konnte nicht gespeichert werden."))
+            return
         self.settings.setValue("transcript/backend", backend)
         self.settings.setValue("transcript/server_url", self.server_url.text().strip())
         self.settings.setValue("transcript/server_model", self.server_model.text().strip())

@@ -6,7 +6,7 @@
 
 **Record a meeting on your Linux computer, then read its German transcript.**
 
-**Current version: 4.0.19**
+**Current version: 4.0.20**
 
 Choose your microphone and the audio output used for the call. meeting2txt records them as separate tracks and produces a timestamped transcript. You can also open an existing audio file.
 
@@ -20,7 +20,7 @@ Choose your microphone and the audio output used for the call. meeting2txt recor
 | 🎚️ | **Check the sound before recording.** Watch both level meters or play back each track of a five-second test. |
 | 🔒 | **Transcribe offline.** Once you have downloaded the base models, German speech recognition runs on your CPU without an account. |
 | 🌐 | **Transcribe via an API.** Switch between local WhisperX, OpenAI and your own compatible server in the transcription settings. |
-| 📝 | **Work with the transcript.** Use a prompt to draft minutes or a list of tasks, or review private passages before export. Choose a local model, OpenAI or your own server. |
+| 📝 | **Work with the transcript.** Use a prompt to draft minutes or a list of tasks, or review private passages before export. Choose a local model, OpenAI or your own server with an optional API key. |
 | 👥 | **Identify speakers.** An optional model distinguishes voices on the call. You can then assign a name to each speaker. |
 | 🗂️ | **Find a recording.** Meetings are organised by date and title. Each recording and its transcript share a folder. |
 | 📤 | **Export the result.** Save plain text, SRT or WebVTT subtitles, or Audacity labels. |
@@ -45,7 +45,7 @@ The application code is licensed under Apache 2.0. The German VoxPopuli timestam
 
 **Meetings aufnehmen und als Text lesen. Lokal auf deinem Linux-Rechner.**
 
-**Aktuelle Version: 4.0.19**
+**Aktuelle Version: 4.0.20**
 
 Du willst nach einem Teams-Call schnell nachsehen, was besprochen wurde? Mit **meeting2txt** nimmst du dein Mikrofon und den Gesprächston auf. Aus der Aufnahme macht die App ein deutsches Transkript mit Zeitstempeln. Du kannst auch eine vorhandene Audiodatei öffnen und direkt transkribieren.
 
@@ -59,7 +59,7 @@ Du willst nach einem Teams-Call schnell nachsehen, was besprochen wurde? Mit **m
 | 🎚️ | **Den Ton vor dem Meeting prüfen.** Beide Pegel sind live sichtbar. Mit einer 5‑Sekunden‑Tonprobe hörst du, was auf jeder Spur ankommt. |
 | 🔒 | **Aufnahmen offline transkribieren.** Nach dem einmaligen Modelldownload läuft die deutsche Spracherkennung lokal auf der CPU. Für die normale Transkription brauchst du kein Konto. |
 | 🌐 | **Optional per API transkribieren.** Unter **Einstellungen → Transkription** zwischen WhisperX, OpenAI und einem kompatiblen eigenen Server wählen. |
-| 📝 | **Transkripte per Prompt nacharbeiten.** Erstelle Protokolle oder Aufgabenlisten und prüfe private Stellen. Wähle dafür ein lokales Modell, OpenAI oder einen eigenen Server. |
+| 📝 | **Transkripte per Prompt nacharbeiten.** Erstelle Protokolle oder Aufgabenlisten und prüfe private Stellen. Wähle dafür ein lokales Modell, OpenAI oder einen eigenen Server mit optionalem API-Schlüssel. |
 | 👥 | **Stimmen im Gespräch unterscheiden.** Ein optionales Modell erkennt Sprecherwechsel. Erkannte Stimmen kannst du anschließend von **Sprecher 1** oder **Sprecher 2** in die tatsächlichen Namen umbenennen. |
 | 🗂️ | **Aufnahmen wiederfinden.** Die App sortiert Meetings nach Datum und Titel. Audio und Transkript liegen im selben Aufnahmeordner. |
 | 📤 | **Ergebnisse weiterverwenden.** Exportiere das Transkript als Text, als Untertitel in SRT oder WebVTT oder als Textmarken für Audacity. |

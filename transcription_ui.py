@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 from cyber_button import CyberButton as QPushButton
 
-from api_credentials import saved_openai_key
+from api_credentials import saved_api_key, saved_openai_key
 from i18n import render_message, tr
 from cpu_limits import max_transcription_threads
 from playback_dialog import PlaybackControls
@@ -610,7 +610,11 @@ class TranscriptDialog(QDialog):
             else:
                 url = self.settings.value("transcript/server_url", "", type=str)
                 model = self.settings.value("transcript/server_model", DEFAULT_SERVER_MODEL, type=str)
-                key = os.environ.get("MEETING2TXT_SERVER_API_KEY", "").strip()
+                try:
+                    key = saved_api_key(self.settings, "server") or os.environ.get("MEETING2TXT_SERVER_API_KEY", "").strip()
+                except (OSError, UnicodeError):
+                    self.show_status("Der gespeicherte API-Schlüssel konnte nicht gelesen werden.")
+                    return
             try:
                 endpoint(url)
                 if key and not url.startswith("https://"):
