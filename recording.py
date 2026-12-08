@@ -63,7 +63,7 @@ class Recording:
     def format(self):
         return self.metadata["format"]
 
-    def audio_details(self):
+    def audio_stats(self):
         size = 0
         duration = None
         for path in self.paths:
@@ -79,8 +79,12 @@ class Recording:
                     duration = max(duration or 0, seconds)
             except (OSError, ValueError, subprocess.SubprocessError):
                 continue
-        minutes = tr("Dauer unbekannt") if duration is None else _display_amount(duration / 60, "min")
-        return f"{minutes} · {_display_amount(size / 1_000_000, 'MB')}"
+        return {"seconds": duration, "bytes": size}
+
+    def audio_details(self):
+        stats = self.audio_stats()
+        minutes = tr("Dauer unbekannt") if stats["seconds"] is None else _display_amount(stats["seconds"] / 60, "min")
+        return f"{minutes} · {_display_amount(stats['bytes'] / 1_000_000, 'MB')}"
 
     def reserve(self):
         with directory_lock(self.folder):
@@ -154,6 +158,7 @@ class Recording:
 
     def delete(self, project):
         from speaker_names import named_srt_path, names_path
+        from processing_plan import plan_path
 
         folder = self.folder
         dedicated = folder.name == self.stem
@@ -171,7 +176,7 @@ class Recording:
             # Older recordings share their date folder with other meetings.
             files = TranscriptFiles.for_recording(self)
             paths = [*self.paths, *files.pair(False), *files.pair(True),
-                     files.base_txt, files.speakers_txt, names_path(files), named_srt_path(files)]
+                     files.base_txt, files.speakers_txt, names_path(files), named_srt_path(files), plan_path(self)]
             for variant in ("Transkript", "Sprecher"):
                 for suffix in ("", " – bereinigt"):
                     for extension in (".txt", ".srt", ".vtt"):
@@ -285,9 +290,12 @@ def _display_amount(amount, unit):
 
 
 if __name__ == "__main__":
-    for entry in recordings(Path(sys.argv[1])):
+    from result_status import inspect_results
+    from recording import recordings as project_recordings
+    for entry in project_recordings(Path(sys.argv[1])):
         try:
-            details = entry.audio_details()
+            details = entry.audio_stats()
+            details["results"] = inspect_results(entry)
         except (OSError, ValueError):
             continue
         print(json.dumps([str(entry.folder), entry.stamp, details]), flush=True)

@@ -4,12 +4,12 @@ import json
 import sys
 from shlex import quote
 from pathlib import Path
-from PySide6.QtCore import QProcess, Qt, QTimer, QUrl
+from PySide6.QtCore import QProcess, Qt, QTime, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QMessageBox, QStackedWidget, QTableWidget, QTableWidgetItem,
-    QPlainTextEdit, QRadioButton, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
+    QCheckBox, QPlainTextEdit, QRadioButton, QTabWidget, QTextBrowser, QTimeEdit, QVBoxLayout, QWidget,
 )
 from cyber_button import CyberButton as QPushButton
 
@@ -25,6 +25,7 @@ from model_cache import configured_cache, default_cache, delete_model
 from app_update import REPO_URL
 from text_processing_dialog import TextOptions
 from remote_transcription import DEFAULT_SERVER_MODEL, endpoint
+from processing_plan import MODES, WEEKDAYS, default_mode, schedule
 log = session_log.component("modelle.cache")
 
 MODEL_LABELS = {"base": "Sprachmodell", "alignment": "Zeitstempelmodell (Deutsch)",
@@ -58,6 +59,7 @@ class SettingsDialog(QDialog):
         sections = (
             ("Aufnahme", self.audio_page), ("Sprecher", self.speaker_page),
             ("Modelle", self.models_page), ("Transkription", self.transcription_page),
+            ("Zeitplan", self.plan_page),
             ("Nacharbeit", self.text_page), ("Darstellung", self.appearance_page),
             ("Sprache", self.language_page), ("Debug", self.debug_page),
             ("Version", self.version_page), ("Hilfe", self.help_page),
@@ -366,6 +368,50 @@ class SettingsDialog(QDialog):
         layout.addStretch()
         return page
 
+    def plan_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(QLabel(tr("Verarbeitung nach der Aufnahme")))
+        self.plan_default = QComboBox()
+        for key, title in MODES.items():
+            self.plan_default.addItem(tr(title), key)
+        self.plan_default.setCurrentIndex(self.plan_default.findData(default_mode(self.settings)))
+        layout.addWidget(self.plan_default)
+        hint = QLabel(tr("Vorgabe für neue Aufnahmen. Die Auswahl kann vor der Aufnahme und später in der Aufnahmeliste geändert werden."))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.plan_enabled = QCheckBox(tr("Zeitplan aktiv"))
+        self.plan_enabled.setChecked(self.settings.value("plan/enabled", True, type=bool))
+        layout.addWidget(self.plan_enabled)
+        start, end, days = schedule(self.settings)
+        row = QHBoxLayout()
+        self.plan_start = QTimeEdit(QTime(start.hour, start.minute))
+        self.plan_end = QTimeEdit(QTime(end.hour, end.minute))
+        for title, field in (("Von", self.plan_start), ("Bis", self.plan_end)):
+            caption = QLabel(tr(title))
+            caption.setBuddy(field)
+            field.setDisplayFormat("HH:mm")
+            row.addWidget(caption)
+            row.addWidget(field)
+        layout.addLayout(row)
+        self.plan_days = []
+        for index, name in enumerate(WEEKDAYS):
+            field = QCheckBox(tr(name))
+            field.setChecked(index in days)
+            self.plan_days.append(field)
+            layout.addWidget(field)
+        self.plan_speakers = QCheckBox(tr("Bei automatischen Aufträgen Sprecher unterscheiden"))
+        self.plan_speakers.setChecked(self.settings.value("plan/speakers", False, type=bool))
+        layout.addWidget(self.plan_speakers)
+        hint = QLabel(tr("Wochentage gelten für den Beginn des Zeitfensters. Laufende Aufträge werden nach dem Zeitfenster abgeschlossen. App und Rechner müssen laufen."))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        hint = QLabel(tr("Automatische Aufträge verwenden die Quelle aus Transkription. Bei einer API-Quelle wird Audio automatisch an die dort eingestellte Adresse gesendet. Sprecherzuordnung ist nur mit lokalen Modellen möglich."))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        layout.addStretch()
+        return page
+
     def text_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -640,6 +686,10 @@ class SettingsDialog(QDialog):
         self.down_button.setEnabled(0 <= row < self.table.rowCount() - 1)
 
     def save(self):
+        if self.plan_enabled.isChecked() and (self.plan_start.time() == self.plan_end.time()
+                                              or not any(field.isChecked() for field in self.plan_days)):
+            QMessageBox.warning(self, tr("Zeitplan"), tr("Bitte unterschiedliche Start- und Endzeiten sowie mindestens einen Wochentag wählen."))
+            return
         backend = self.transcription_backends.checkedButton().property("backend")
         if backend == "server":
             try:
@@ -664,6 +714,12 @@ class SettingsDialog(QDialog):
         self.settings.setValue("transcript/backend", backend)
         self.settings.setValue("transcript/server_url", self.server_url.text().strip())
         self.settings.setValue("transcript/server_model", self.server_model.text().strip())
+        self.settings.setValue("plan/default", self.plan_default.currentData())
+        self.settings.setValue("plan/enabled", self.plan_enabled.isChecked())
+        self.settings.setValue("plan/start", self.plan_start.time().toString("HH:mm"))
+        self.settings.setValue("plan/end", self.plan_end.time().toString("HH:mm"))
+        self.settings.setValue("plan/days", ",".join(str(index) for index, field in enumerate(self.plan_days) if field.isChecked()))
+        self.settings.setValue("plan/speakers", self.plan_speakers.isChecked())
         names = [self.table.item(row, 0).text().strip()
                  for row in range(self.table.rowCount())]
         save_names(self.settings, names)

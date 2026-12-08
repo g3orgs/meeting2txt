@@ -65,6 +65,30 @@ To stop using OpenAI, select another provider and save. To remove a saved key, c
 
 The app shows the destination for confirmation before sending audio. It processes long recordings in chunks and keeps the microphone and call tracks separate. To identify speakers later, switch back to local WhisperX and use the saved base transcript.
 
+## Automatic processing and schedules
+
+Under **Settings → Schedule**, choose the default for new recordings and project imports: **Manual**, **Immediately** or **Schedule**. Existing recordings keep their choices. **Afterwards:** in the main window changes the next or current recording. After saving a recording, the default is restored for the next one.
+
+- **Manual:** Save the recording and start transcription yourself later.
+- **Immediately:** Start automatically after the recording has finished successfully, as soon as the current job finishes. This also works when the schedule is paused.
+- **Schedule:** Start only within the configured time window, for example **22:00–06:00**. Weekdays apply to the start: Monday's overnight window ends on Tuesday morning. Start and end must differ. Use **Enable schedule** to pause scheduled jobs. A running job finishes after the end of the window.
+
+The compact recording table has **Transcode**, **Progress**, **Date**, **Duration**, **Size** and **Name** columns. Change **Manual**, **Immediately** or **Schedule** directly in each recording's dropdown in the first column. **Start now** processes the selected recording at the next opportunity. Changing a mode does not interrupt a running job; use **Cancel** for that. Jobs run one at a time. Automatic jobs wait while recording or while a modal dialog is open. Previously opened project folders are also checked when they are accessible.
+
+The **Progress** column shows two small dots side by side: **transcript on the left**, **speaker identification on the right**. **Red** means missing and **green** means available. A dot is grey while its files are being checked. Each dot has its own tooltip identifying the result and status. During processing, the dots are replaced by the **percentage**, all within one table row. The main window also shows the title, processing step, progress bar and **Cancel**. When idle, it shows the next time window or **Schedule paused**.
+
+The dots reflect the actual result files, independently of the selected mode or a previously saved completion flag. Readable older SRT files and SRT exports with speaker names are also recognized; their tooltip includes **(SRT)**. If a saved checkpoint cannot be verified after moving a project or changing its audio, readable SRT results remain visible: the dot is **orange** and its tooltip says **audio association unverified**. You can read and export these versions in the transcript window. If no readable SRT exists either, the dot stays red. **Immediately** and **Schedule** check existing results before launching work. If all requested results are usable, no transcription process starts. An existing transcript is reused when only enabled speaker identification remains. Original legacy subtitles are preserved. Orange results do not count as verified completion of an automatic job.
+
+Resize any column, including **Name**, by dragging its header separator. Widths are saved. The window can be made smaller; a horizontal scrollbar covers the entire window content when it is too wide, with vertical scrolling when needed.
+
+**Date** includes the recording date and time. **Duration** uses **minutes:seconds**, including durations over 60 minutes, and takes the longer track for separate audio tracks. **Size** is the combined size of all audio tracks in MB. These details load in the background so the table remains usable.
+
+**Cancel** also stops ongoing audio preparation and sets the recording to **Manual**. Original audio and fully saved transcripts are preserved. Select **Immediately**, **Schedule** or **Start now** to continue. Errors are not retried on every timer tick; choose the mode again or start manually. Confirmed cancellations remain manual after restarting. Following an unexpected shutdown, unfinished automatic jobs resume during their permitted times. Completed jobs are not scheduled again. The plan is stored beside the recording and follows renaming. After moving a project, open its new folder.
+
+Automatic jobs use the provider, models and credentials currently selected under **Transcription**. With OpenAI or a custom server, audio is automatically sent to the configured address without a separate confirmation for each automatic job. Speaker identification can optionally run with local models. Download required models under **Models** beforehand.
+
+**Keep the app and computer running and awake.** There is no background service or automatic wake-up.
+
 ## Record a meeting
 
 1. Choose a project folder and optionally enter a meeting title. The app marks the project with `.meeting2txt-project.json` and adds this marker to older projects when you reopen them.
@@ -72,7 +96,7 @@ The app shows the destination for confirmation before sending audio. It processe
 3. Click **5 s sound check** and listen to each track individually. Sound checks are temporary and are removed when the app closes.
 4. To record just one track, tick **Mute microphone** or **Mute system audio**. Excluding both disables recording. The meters and sound check continue to monitor both devices.
 5. Click **Start recording**, then **Stop** when the meeting ends. The mono audio files are stored under `project/YYYY-MM-DD/HH-MM-SS Meeting title/`. Without a title, the folder is named after the start time. The `aufnahme.json` file records the format, quality and available tracks.
-6. Select a recording to see its duration in minutes and the combined size of its tracks in MB. Click **Listen / transcribe …**. Tick the tracks you want to hear, pause playback, or click or drag the seek bar to jump to a different position. The current transcript segment is highlighted.
+6. Select a recording in the table to see its duration in minutes:seconds and the combined size of its tracks in MB. Click **Listen / transcribe …**. Tick the tracks you want to hear, pause playback, or click or drag the seek bar to jump to a different position. The current transcript segment is highlighted.
 
 **Rename …** renames its folder, audio files and existing transcript files together. Older recordings located directly in the date folder remain accessible and receive a dedicated folder when renamed. To permanently remove a recording, select it in the project list, click **Delete recording** and confirm the recording shown in the dialog.
 

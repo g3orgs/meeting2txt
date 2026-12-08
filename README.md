@@ -6,7 +6,7 @@
 
 **Record a meeting on your Linux computer, then read its German transcript.**
 
-**Current version: 4.0.20**
+**Current version: 4.0.24**
 
 Choose your microphone and the audio output used for the call. meeting2txt records them as separate tracks and produces a timestamped transcript. You can also open an existing audio file.
 
@@ -17,12 +17,13 @@ Choose your microphone and the audio output used for the call. meeting2txt recor
 | | Feature |
 |---|---|
 | 🎧 | **Record one or both sides of a call.** The transcript identifies your microphone and the audio coming from the call. |
+| 🌙 | **Process recordings immediately or on a schedule.** Set a default, change it for each recording and follow or cancel the current job in the main window. Keep the app and computer running. |
 | 🎚️ | **Check the sound before recording.** Watch both level meters or play back each track of a five-second test. |
 | 🔒 | **Transcribe offline.** Once you have downloaded the base models, German speech recognition runs on your CPU without an account. |
 | 🌐 | **Transcribe via an API.** Switch between local WhisperX, OpenAI and your own compatible server in the transcription settings. |
 | 📝 | **Work with the transcript.** Use a prompt to draft minutes or a list of tasks, or review private passages before export. Choose a local model, OpenAI or your own server with an optional API key. |
 | 👥 | **Identify speakers.** An optional model distinguishes voices on the call. You can then assign a name to each speaker. |
-| 🗂️ | **Find a recording.** Meetings are organised by date and title. Each recording and its transcript share a folder. |
+| 🗂️ | **Find a recording.** A resizable table shows date, duration, size and title. Two status dots indicate existing transcripts and speaker identification; active jobs show a percentage. Completed work is reused. |
 | 📤 | **Export the result.** Save plain text, SRT or WebVTT subtitles, or Audacity labels. |
 | ▶️ | **Listen and follow along.** Play the microphone track, the call audio or both. The transcript highlights the current segment. |
 
@@ -45,7 +46,7 @@ The application code is licensed under Apache 2.0. The German VoxPopuli timestam
 
 **Meetings aufnehmen und als Text lesen. Lokal auf deinem Linux-Rechner.**
 
-**Aktuelle Version: 4.0.20**
+**Aktuelle Version: 4.0.24**
 
 Du willst nach einem Teams-Call schnell nachsehen, was besprochen wurde? Mit **meeting2txt** nimmst du dein Mikrofon und den Gesprächston auf. Aus der Aufnahme macht die App ein deutsches Transkript mit Zeitstempeln. Du kannst auch eine vorhandene Audiodatei öffnen und direkt transkribieren.
 
@@ -56,12 +57,13 @@ Du willst nach einem Teams-Call schnell nachsehen, was besprochen wurde? Mit **m
 | | Funktion |
 |---|---|
 | 🎧 | **Mikrofon und Gespräch getrennt aufnehmen.** Im Transkript erscheinen die Spuren als **Ich** und **Gespräch**. Du kannst auch nur eine der beiden Spuren aufnehmen. |
+| 🌙 | **Sofort oder im Zeitplan verarbeiten.** Standard festlegen, pro Aufnahme ändern und laufende Aufträge im Hauptfenster verfolgen oder abbrechen. App und Rechner müssen laufen. |
 | 🎚️ | **Den Ton vor dem Meeting prüfen.** Beide Pegel sind live sichtbar. Mit einer 5‑Sekunden‑Tonprobe hörst du, was auf jeder Spur ankommt. |
 | 🔒 | **Aufnahmen offline transkribieren.** Nach dem einmaligen Modelldownload läuft die deutsche Spracherkennung lokal auf der CPU. Für die normale Transkription brauchst du kein Konto. |
 | 🌐 | **Optional per API transkribieren.** Unter **Einstellungen → Transkription** zwischen WhisperX, OpenAI und einem kompatiblen eigenen Server wählen. |
 | 📝 | **Transkripte per Prompt nacharbeiten.** Erstelle Protokolle oder Aufgabenlisten und prüfe private Stellen. Wähle dafür ein lokales Modell, OpenAI oder einen eigenen Server mit optionalem API-Schlüssel. |
 | 👥 | **Stimmen im Gespräch unterscheiden.** Ein optionales Modell erkennt Sprecherwechsel. Erkannte Stimmen kannst du anschließend von **Sprecher 1** oder **Sprecher 2** in die tatsächlichen Namen umbenennen. |
-| 🗂️ | **Aufnahmen wiederfinden.** Die App sortiert Meetings nach Datum und Titel. Audio und Transkript liegen im selben Aufnahmeordner. |
+| 🗂️ | **Aufnahmen wiederfinden.** Die Tabelle mit anpassbaren Spalten zeigt Datum, Länge, Größe und Titel. Zwei Statuspunkte zeigen vorhandene Transkripte und Sprechererkennung, laufende Aufträge ihren Prozentwert. Fertige Schritte werden weiterverwendet. |
 | 📤 | **Ergebnisse weiterverwenden.** Exportiere das Transkript als Text, als Untertitel in SRT oder WebVTT oder als Textmarken für Audacity. |
 | ▶️ | **Anhören / Transkribieren.** Im Transkriptfenster kannst du Mikrofon und Gesprächston einzeln oder zusammen abspielen. Der Text folgt der Wiedergabe und hebt die aktuelle Zeile hervor. |
 

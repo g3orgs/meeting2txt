@@ -1,0 +1,21 @@
+{
+  "Datum": "Date",
+  "Fortschritt": "Progress",
+  "Größe": "Size",
+  "Länge": "Duration",
+  "Länge in Minuten:Sekunden": "Duration in minutes:seconds",
+  "Sprechererkennung: fehlt": "Speaker identification: missing",
+  "Sprechererkennung: vorhanden": "Speaker identification: available",
+  "Sprechererkennung: vorhanden (SRT)": "Speaker identification: available (SRT)",
+  "Sprechererkennung: vorhanden (SRT; Audiozuordnung nicht bestätigt)": "Speaker identification: available (SRT; audio association unverified)",
+  "Sprechererkennung: wird geprüft …": "Speaker identification: checking …",
+  "Transcodieren": "Transcode",
+  "Transkript: fehlt": "Transcript: missing",
+  "Transkript: vorhanden": "Transcript: available",
+  "Transkript: vorhanden (SRT)": "Transcript: available (SRT)",
+  "Transkript: vorhanden (SRT; Audiozuordnung nicht bestätigt)": "Transcript: available (SRT; audio association unverified)",
+  "Transkript: wird geprüft …": "Transcript: checking …",
+  "Vorhandene Ergebnisse konnten nicht geprüft werden.": "Could not check existing results.",
+  "{day}.{month}.{year} {time}": "{year}-{month}-{day} {time}",
+  "{phase} · {value} %": "{phase} · {value} %"
+}

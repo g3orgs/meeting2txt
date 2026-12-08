@@ -4,25 +4,29 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QLockFile, QProcess, QProcessEnvironment, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
-    QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
+    QLayout, QLineEdit, QMainWindow, QMessageBox,
     QProgressBar, QScrollArea, QToolButton, QVBoxLayout, QWidget,
 )
 from cyber_button import CyberButton as QPushButton
 
-from i18n import set_language, tr
+from i18n import render_message, set_language, tr
 import session_log
 from audio import Audio, RATE, sources
 from app_update import REPO_URL
 from recording import Recording, recordings
+from recording_table import RecordingTable
 from project_file import ensure_project
 from audio_formats import selected_format, selected_quality
-from transcribe_worker import AUDIO_EXTENSIONS
+from transcribe_worker import AUDIO_EXTENSIONS, request_for
+from result_status import complete, result_stamp
 from transcription_ui import TranscriptDialog
 from transcription_ui import python_for_whisperx
 from settings_dialog import SettingsDialog
@@ -30,6 +34,8 @@ from speaker_names import VERSION
 from app_theme import apply_theme, COLORS, theme_name
 from base_model_setup_dialog import BaseModelSetupDialog
 from model_cache import configured_cache, default_cache, set_cache_environment
+from processing_plan import (MODES, choose_mode, current_window, default_mode, due,
+                             next_window, read_plan, update_plan)
 
 
 log = session_log.component("app")
@@ -116,7 +122,9 @@ class Window(QMainWindow):
         self.setWindowTitle("meeting2txt")
         screen = QApplication.primaryScreen()
         available = screen.availableGeometry() if screen else None
-        self.resize(740, min(760, max(600, available.height() - 80)) if available else 760)
+        self.resize(min(980, max(420, available.width() - 80)) if available else 980,
+                    min(760, max(420, available.height() - 80)) if available else 760)
+        self.setMinimumSize(420, 360)
         self.settings = QSettings("meeting2txt", "recorder")
         set_language(self.settings.value("language", "de"))
         log.info(tr("Hauptfenster wird aufgebaut"))
@@ -136,6 +144,17 @@ class Window(QMainWindow):
         self.status_prefix = ""
         self.pending_update = None
         self.history_probe = None
+        self.plan_states = {}
+        self.result_states = {}
+        self.plan_check = None
+        self.plan_candidates = []
+        self.plan_rescan_at = 0
+        self.active_plan = None
+        self.pending_automatic = None
+        self.lock_owner = None
+        self.last_processing = ""
+        self.plan_failed_sources = set()
+        self.processing_lock = QLockFile(str(Path(self.settings.fileName()).with_name("processing.lock")))
         self.audio = Audio(self)
         self.player = QProcess(self)
         self.player.setStandardOutputFile(QProcess.nullDevice())
@@ -143,8 +162,15 @@ class Window(QMainWindow):
         self.player.errorOccurred.connect(lambda _: self.set_status("Abspielen fehlgeschlagen."))
         body = QWidget()
         body.setObjectName("recorderWindow")
-        self.setCentralWidget(body)
+        self.content_scroll = QScrollArea()
+        self.content_scroll.setWidgetResizable(True)
+        self.content_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.content_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.content_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setCentralWidget(self.content_scroll)
         layout = QVBoxLayout(body)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        self.content_scroll.setWidget(body)
         layout.setContentsMargins(24, 18, 24, 18)
         layout.setSpacing(9)
         top = QHBoxLayout()
@@ -227,12 +253,33 @@ class Window(QMainWindow):
         action_row.addWidget(self.record)
         self.clock = label("00:00:00")
         action_row.addWidget(self.clock)
+        self.record_mode_label = label("")
+        action_row.addWidget(self.record_mode_label)
+        self.record_mode = QComboBox()
+        for key in MODES:
+            self.record_mode.addItem("", key)
+        self.record_mode.setCurrentIndex(self.record_mode.findData(default_mode(self.settings)))
+        self.record_mode.currentIndexChanged.connect(self.change_record_mode)
+        action_row.addWidget(self.record_mode)
         action_row.addStretch()
         layout.addLayout(action_row)
         self.status = label("", "subtle")
         self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.status)
+        processing_row = QHBoxLayout()
+        self.processing_status = label("", "subtle")
+        self.processing_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.processing_status.setWordWrap(True)
+        processing_row.addWidget(self.processing_status, 1)
+        self.processing_cancel = button("", self.cancel_processing)
+        self.processing_cancel.hide()
+        processing_row.addWidget(self.processing_cancel)
+        layout.addLayout(processing_row)
+        self.processing_progress = QProgressBar()
+        self.processing_progress.setRange(0, 100)
+        self.processing_progress.hide()
+        layout.addWidget(self.processing_progress)
         history_heading = QHBoxLayout()
         self.history_heading = label("", "section")
         history_heading.addWidget(self.history_heading)
@@ -243,16 +290,16 @@ class Window(QMainWindow):
         self.import_project_button = button("", self.import_into_project)
         history_heading.addWidget(self.import_project_button)
         layout.addLayout(history_heading)
-        self.history = QListWidget()
-        self.history.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.history.setMinimumHeight(75)
+        self.history = RecordingTable(settings=self.settings)
         self.history.currentItemChanged.connect(self.controls)
+        self.history.mode_changed.connect(self.change_history_mode)
         layout.addWidget(self.history, 1)
         history_row = QHBoxLayout()
+        self.start_now = button("", self.start_selected_now)
         self.transcribe_button = button("", self.open_selected_transcript)
         self.rename = button("", self.rename_recording)
         self.delete_button = button("", self.delete_recording)
-        for widget in (self.transcribe_button, self.rename, self.delete_button):
+        for widget in (self.start_now, self.transcribe_button, self.rename, self.delete_button):
             history_row.addWidget(widget)
         history_row.addStretch()
         layout.addLayout(history_row)
@@ -272,6 +319,9 @@ class Window(QMainWindow):
         self.retranslate_ui()
         self.reload_history()
         self.load_sources()
+        self.plan_timer = QTimer(self)
+        self.plan_timer.timeout.connect(self.schedule_tick)
+        self.plan_timer.start(1000)
         QTimer.singleShot(0, self.check_first_start_models)
 
     def retranslate_ui(self):
@@ -292,6 +342,15 @@ class Window(QMainWindow):
         self.delete_button.setText(tr("Aufnahme löschen"))
         self.mute_mic.setText(tr("Mikrofon nicht aufnehmen"))
         self.mute_output.setText(tr("Gesprächston nicht aufnehmen"))
+        self.record_mode_label.setText(tr("Danach:"))
+        self.record_mode.setAccessibleName(tr("Verarbeitung nach der Aufnahme"))
+        self.history.retranslate_ui()
+        self.start_now.setText(tr("Jetzt starten"))
+        self.processing_cancel.setText(tr("Abbrechen"))
+        self.processing_progress.setAccessibleName(tr("Verarbeitungsfortschritt"))
+        for index in range(self.record_mode.count()):
+            self.record_mode.setItemText(index, tr(MODES[self.record_mode.itemData(index)]))
+        self.update_processing_display()
         self.settings_button.setToolTip(tr("Einstellungen"))
         self.settings_button.setAccessibleName(tr("Einstellungen"))
         self.update_link.setText(tr("Neue Version verfügbar"))
@@ -307,7 +366,7 @@ class Window(QMainWindow):
         self.set_update_status(update, **arguments)
         message, arguments = self.status_message
         self.set_status(message, prefix=self.status_prefix, **arguments)
-        if self.history.count():
+        if self.history.rowCount():
             self.reload_history(self.selected())
         if self.transcript_dialog:
             self.transcript_dialog.retranslate_ui()
@@ -435,29 +494,30 @@ class Window(QMainWindow):
             self.controls()
 
     def reload_history(self, selected=None):
+        self.plan_rescan_at = 0
+        self.register_plan_project()
         if self.history_probe:
             process = self.history_probe
             self.history_probe = None
             process.kill()
-        self.history.clear()
+        self.history.clear_recordings()
         items = {}
         if self.folder.text():
             try:
                 ensure_project(self.folder.text())
                 for entry in recordings(Path(self.folder.text())):
-                    day = entry.folder.parent.name if entry.folder.name == entry.stem else entry.folder.name
-                    item = QListWidgetItem(f"{day}   {entry.stamp[:8].replace('-', ':')}    "
-                                           + (entry.title or tr("Ohne Titel")))
-                    item.setData(Qt.ItemDataRole.UserRole, entry)
-                    item.setToolTip(str(entry.paths[0].parent))
-                    self.history.addItem(item)
-                    items[(str(entry.folder), entry.stamp)] = item
+                    self.plan_states[entry] = self.safe_plan(entry)
+                    self.history.add_recording(entry, self.plan_states[entry])
+                    if status := self.cached_results(entry):
+                        self.history.update_results(entry, status)
+                    items[(str(entry.folder), entry.stamp)] = entry
                     if entry == selected:
-                        self.history.setCurrentItem(item)
+                        self.history.select_recording(entry)
             except (OSError, ValueError) as error:
                 self.set_status("{error}", error=error)
         if self.history.currentRow() < 0:
-            self.history.setCurrentRow(0)
+            self.history.selectRow(0)
+        self.update_processing_display()
         if items:
             process = QProcess(self)
             self.history_probe = process
@@ -474,9 +534,10 @@ class Window(QMainWindow):
             return
         while process.canReadLine():
             folder, stamp, details = json.loads(bytes(process.readLine()))
-            if item := items.get((folder, stamp)):
-                item.setText(f"{item.text()}    ·    {details}")
-                item.setToolTip(f"{item.text()}\n{folder}")
+            if entry := items.get((folder, stamp)):
+                if "results" in details and not self.remember_results(entry, details["results"]):
+                    details.pop("results")
+                self.history.update_details(entry, details)
 
     def finish_history_details(self, process, items):
         if process is self.history_probe:
@@ -485,8 +546,7 @@ class Window(QMainWindow):
         process.deleteLater()
 
     def selected(self):
-        item = self.history.currentItem()
-        return item.data(Qt.ItemDataRole.UserRole) if item else None
+        return self.history.selected_recording()
 
     def import_audio(self):
         filename, _ = QFileDialog.getOpenFileName(
@@ -520,11 +580,13 @@ class Window(QMainWindow):
             return
         try:
             entry = Recording.import_file(self.folder.text(), source, title)
+            self.plan_states[entry] = choose_mode(entry, default_mode(self.settings))
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             self.set_status("Import fehlgeschlagen: {error}", error=error)
             return
         self.reload_history(entry)
         self.set_status("Importiert: {name}", name=entry.folder.name)
+        QTimer.singleShot(0, self.schedule_tick)
 
     def open_selected_transcript(self):
         if self.transcript_dialog and self.transcript_dialog.process:
@@ -532,24 +594,32 @@ class Window(QMainWindow):
         elif recording := self.selected():
             self.open_transcript(recording)
 
-    def open_transcript(self, source):
+    def open_transcript(self, source, *, show=True):
         log.info(tr("Transkriptfenster angefordert · Projektaufnahme=%s"), isinstance(source, Recording))
         active = self.transcript_dialog
         if active and (active.source == source or active.process):
-            active.showNormal()
-            active.raise_()
-            active.activateWindow()
-            return
+            if show:
+                active.showNormal()
+                active.raise_()
+                active.activateWindow()
+            return active
         if active:
             active.close()
         dialog = TranscriptDialog(source, self.settings, self)
         self.transcript_dialog = dialog
         dialog.busy_changed.connect(self.controls)
+        dialog.progress_changed.connect(self.update_processing_display)
+        dialog.job_started.connect(lambda: self.processing_started(dialog))
+        dialog.job_completed.connect(lambda state: self.processing_finished(dialog, state))
         dialog.finished.connect(lambda _: self.transcript_closed(dialog))
-        dialog.show()
+        if show:
+            dialog.show()
         self.controls()
+        return dialog
 
     def transcript_closed(self, dialog):
+        if dialog is self.lock_owner:
+            self.processing_finished(dialog, "cancelled")
         if dialog is self.transcript_dialog:
             self.transcript_dialog = None
             self.controls()
@@ -558,6 +628,10 @@ class Window(QMainWindow):
         log.info(tr("Einstellungen geöffnet"))
         dialog = SettingsDialog(self.settings, self, update_window=self)
         if dialog.exec():
+            if not self.session:
+                self.record_mode.setCurrentIndex(self.record_mode.findData(default_mode(self.settings)))
+            self.plan_rescan_at = 0
+            self.update_processing_display()
             apply_theme(self.settings)
             for source in (self.mic, self.output):
                 source.appearance = theme_name(self.settings)
@@ -644,7 +718,7 @@ class Window(QMainWindow):
         for widget in self.listen:
             widget.setEnabled(not busy and bool(self.probe_paths))
         dialog = self.transcript_dialog
-        working = dialog is not None and dialog.process is not None
+        working = dialog is not None and (dialog.process is not None or dialog is self.lock_owner)
         selected = self.selected()
         editable = not busy and selected is not None and not (working and dialog.source == selected)
         self.rename.setEnabled(editable)
@@ -652,6 +726,297 @@ class Window(QMainWindow):
         self.transcribe_button.setText(tr("Laufenden Auftrag anzeigen") if working else tr("Anhören / Transkribieren …"))
         self.transcribe_button.setEnabled(working or bool(self.selected()))
         self.import_button.setEnabled(not working)
+        self.record_mode.setEnabled(not self.testing or not busy)
+        self.start_now.setEnabled(selected is not None and not working and not busy)
+
+    def safe_plan(self, source):
+        try:
+            return read_plan(source)
+        except (OSError, ValueError):
+            return {"mode": "manual", "state": "error"}
+
+    def cached_results(self, source):
+        status = self.result_states.get(source)
+        try:
+            return status if status and status.get("stamp") == result_stamp(source) else None
+        except (OSError, ValueError):
+            return None
+
+    def remember_results(self, source, status):
+        try:
+            if status.get("stamp") != result_stamp(source):
+                return False
+        except (OSError, ValueError):
+            return False
+        self.result_states[source] = status
+        self.history.update_results(source, status)
+        return True
+
+    def check_results(self, source):
+        if self.plan_check is not None:
+            return
+        process = QProcess(self)
+        self.plan_check = process
+        process.finished.connect(lambda code, *_: self.results_checked(process, source, code))
+        process.errorOccurred.connect(lambda error: self.results_checked(process, source, -1)
+                                      if error == QProcess.ProcessError.FailedToStart else None)
+        process.start(sys.executable, [str(Path(__file__).with_name("result_status.py")), request_for(source)])
+
+    def results_checked(self, process, source, code):
+        if process is not self.plan_check:
+            return
+        self.plan_check = None
+        try:
+            if code:
+                raise ValueError
+            status = json.loads(bytes(process.readAllStandardOutput()))
+            self.remember_results(source, status)
+        except (ValueError, TypeError, OSError):
+            self.plan_failed_sources.add(source)
+            self.set_status("Vorhandene Ergebnisse konnten nicht geprüft werden.")
+        process.deleteLater()
+        self.plan_rescan_at = 0
+
+    def wants_speakers(self):
+        return (self.settings.value("plan/speakers", False, type=bool) and
+                self.settings.value("transcript/backend", "local", type=str) == "local")
+
+    def plan_due(self, value, now=None):
+        # A saved 'done' flag does not prove that the currently requested results still exist.
+        effective = {**value, "state": "pending"} if value["state"] == "done" else value
+        return due(effective, self.settings, now)
+
+    def refresh_plan_rows(self):
+        for entry in self.history.rows:
+            self.history.update_plan(entry, self.plan_states.get(entry, {"mode": "manual", "state": "idle"}))
+        self.controls()
+
+    def register_plan_project(self):
+        if not self.folder.text():
+            return
+        roots = self.settings.value("plan/projects", [], type=list)
+        current = str(Path(self.folder.text()).absolute())
+        if current not in roots:
+            self.settings.setValue("plan/projects", [*roots, current])
+            self.settings.sync()
+
+    def change_record_mode(self):
+        if self.session and not self.testing:
+            try:
+                update_plan(self.session, mode=self.record_mode.currentData(), state="idle")
+            except (OSError, ValueError):
+                self.set_status("Der Verarbeitungsplan konnte nicht gespeichert werden.")
+
+    def change_history_mode(self, source, mode):
+        if source is not None:
+            try:
+                if source == self.active_plan:
+                    value = update_plan(source, mode=mode)
+                else:
+                    value = choose_mode(source, mode)
+                self.plan_states[source] = value
+                self.plan_failed_sources.discard(source)
+                self.plan_rescan_at = 0
+                self.refresh_plan_rows()
+                QTimer.singleShot(0, self.schedule_tick)
+            except (OSError, ValueError):
+                self.refresh_plan_rows()
+                self.set_status("Der Verarbeitungsplan konnte nicht gespeichert werden.")
+
+    def start_selected_now(self):
+        if source := self.selected():
+            try:
+                self.plan_states[source] = update_plan(source, mode="immediate", state="pending")
+                self.plan_failed_sources.discard(source)
+                self.plan_rescan_at = 0
+                self.refresh_plan_rows()
+                self.schedule_tick()
+            except (OSError, ValueError):
+                self.set_status("Der Verarbeitungsplan konnte nicht gespeichert werden.")
+
+    def acquire_processing(self, dialog):
+        if self.processing_lock.isLocked():
+            return self.lock_owner is dialog
+        try:
+            Path(self.settings.fileName()).parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return False
+        if not self.processing_lock.tryLock(0):
+            return False
+        self.lock_owner = dialog
+        return True
+
+    def processing_started(self, dialog):
+        if isinstance(dialog.source, Recording):
+            self.active_plan = dialog.source
+            try:
+                self.plan_states[dialog.source] = update_plan(dialog.source, state="running")
+            except (OSError, ValueError):
+                self.plan_failed_sources.add(dialog.source)
+        self.refresh_plan_rows()
+        self.update_processing_display()
+
+    def processing_finished(self, dialog, state):
+        if dialog is not self.lock_owner:
+            return
+        hidden = not dialog.isVisible()
+        source = dialog.source
+        if isinstance(source, Recording):
+            self.result_states.pop(source, None)
+            try:
+                changes = {"state": state}
+                if state == "cancelled":
+                    changes["mode"] = "manual"
+                self.plan_states[source] = update_plan(source, **changes)
+            except (OSError, ValueError):
+                self.plan_failed_sources.add(source)
+                self.set_status("Der Verarbeitungsplan konnte nicht gespeichert werden.")
+        self.last_processing = state
+        self.active_plan = self.pending_automatic = self.lock_owner = None
+        if hidden and self.transcript_dialog is dialog:
+            self.transcript_dialog = None
+        self.processing_lock.unlock()
+        self.plan_rescan_at = 0
+        self.reload_history(self.selected())
+        self.refresh_plan_rows()
+        self.update_processing_display()
+        if hidden:
+            QTimer.singleShot(0, dialog, dialog.close)
+
+    def cancel_processing(self):
+        dialog = self.lock_owner
+        if dialog is None:
+            return
+        if dialog.process:
+            dialog.cancel()
+            self.update_processing_display()
+        else:
+            dialog.cancelled = True
+            dialog.show_status("Auftrag abgebrochen.")
+            self.processing_finished(dialog, "cancelled")
+
+    def update_processing_display(self):
+        dialog = self.lock_owner
+        if dialog is not None:
+            source = dialog.source
+            title = (source.title or source.stamp) if isinstance(source, Recording) else source.name
+            phase = dialog.progress_phase or "Vorbereitung"
+            phase = render_message(phase) if isinstance(phase, dict) else tr(phase)
+            value = max(0, dialog.progress_bar.value())
+            if dialog.cancelled:
+                phase = tr("Auftrag wird beendet …")
+            self.history.update_progress(source, value, phase)
+            self.processing_status.setText(tr("{title} · {phase}", title=title, phase=phase))
+            self.processing_progress.setValue(value)
+            self.processing_progress.setFormat(phase + " · %p %")
+            self.processing_progress.show()
+            self.processing_cancel.setVisible(True)
+            self.processing_cancel.setEnabled(not dialog.cancelled)
+            return
+        self.history.update_progress()
+        self.processing_progress.hide()
+        self.processing_cancel.hide()
+        now = datetime.now().astimezone()
+        if window := current_window(self.settings, now):
+            message = tr("Zeitplan aktiv bis {time}", time=window[1].strftime("%H:%M"))
+        elif window := next_window(self.settings, now):
+            message = tr("Nächster Start: {time}", time=window[0].strftime("%d.%m. %H:%M"))
+        else:
+            message = tr("Zeitplan pausiert")
+        states = {"done": "Fertig", "cancelled": "Abgebrochen", "error": "Fehler"}
+        if self.last_processing in states:
+            message = tr(states[self.last_processing]) + " · " + message
+        self.processing_status.setText(message)
+
+    def schedule_tick(self, now=None):
+        self.update_processing_display()
+        if self.closing:
+            return
+        if dialog := self.pending_automatic:
+            if dialog.file_tasks:
+                return
+            self.pending_automatic = None
+            value = self.safe_plan(dialog.source)
+            if not self.plan_due(value, now):
+                self.processing_finished(dialog, "idle" if value["mode"] == "manual" else "pending")
+                return
+            speakers = self.wants_speakers()
+            dialog.speakers.setChecked(speakers)
+            if speakers in dialog.results:
+                self.processing_finished(dialog, "done")
+            elif not dialog.run(automatic=True):
+                self.set_status("Automatischer Auftrag konnte nicht starten. {detail}", detail=dialog.job_status.text())
+                self.processing_finished(dialog, "error")
+            return
+        dialog = self.transcript_dialog
+        if (self.session or self.lock_owner is not None or QApplication.activeModalWidget()
+                or dialog and (dialog.process or dialog.file_tasks)):
+            return
+        if self.plan_check is not None:
+            return
+        if time.monotonic() >= self.plan_rescan_at:
+            self.plan_rescan_at = time.monotonic() + 15
+            candidates = []
+            roots = self.settings.value("plan/projects", [], type=list)
+            seen = set()
+            for root in roots:
+                project = Path(root)
+                try:
+                    canonical = project.resolve()
+                    if canonical in seen:
+                        continue
+                    seen.add(canonical)
+                    for entry in recordings(project):
+                        value = self.safe_plan(entry)
+                        self.plan_states[entry] = value
+                        if (entry not in self.plan_failed_sources and value["mode"] != "manual"
+                                and value["state"] in {"pending", "running", "done"}):
+                            status = self.cached_results(entry)
+                            if value["state"] != "done" or status is None or not complete(status, speakers=self.wants_speakers()):
+                                candidates.append(entry)
+                except (OSError, ValueError):
+                    continue
+            self.plan_candidates = sorted(candidates, key=lambda source: (
+                self.plan_states[source]["mode"] != "immediate", source.folder.parent.name, source.stamp))
+            self.refresh_plan_rows()
+        for entry in self.plan_candidates:
+            if not self.plan_due(self.plan_states[entry], now):
+                continue
+            status = self.cached_results(entry)
+            if status is None:
+                self.check_results(entry)
+                return
+            if not self.acquire_processing(None):
+                return
+            try:
+                # Re-read under the application lock; another instance may have finished it.
+                value = read_plan(entry)
+                if not self.plan_due(value, now):
+                    self.processing_lock.unlock()
+                    self.plan_rescan_at = 0
+                    continue
+                if complete(status, speakers=self.wants_speakers()):
+                    self.plan_states[entry] = update_plan(entry, state="done")
+                    self.processing_lock.unlock()
+                    self.plan_rescan_at = 0
+                    self.refresh_plan_rows()
+                    continue
+                self.plan_states[entry] = update_plan(entry, state="running")
+                self.active_plan = entry
+                job = self.open_transcript(entry, show=False)
+                self.lock_owner = self.pending_automatic = job
+                self.refresh_plan_rows()
+                self.update_processing_display()
+            except (OSError, ValueError, RuntimeError) as error:
+                self.active_plan = self.pending_automatic = self.lock_owner = None
+                self.processing_lock.unlock()
+                self.plan_failed_sources.add(entry)
+                try:
+                    self.plan_states[entry] = update_plan(entry, state="error")
+                except (OSError, ValueError):
+                    pass
+                self.set_status("Automatischer Auftrag konnte nicht starten. {detail}", detail=error)
+            return
 
     def toggle(self):
         if self.session:
@@ -674,6 +1039,7 @@ class Window(QMainWindow):
                     if not muted)
                 entry = Recording.create(Path(self.folder.text()), self.title.text(),
                                          fmt, selected_quality(self.settings, fmt), tracks)
+                update_plan(entry, mode=self.record_mode.currentData(), state="idle")
             self.audio.start(entry.paths, entry.tracks, entry.format, entry.metadata["quality"])
         except (OSError, RuntimeError, ValueError) as error:
             if entry and not probe:
@@ -711,14 +1077,26 @@ class Window(QMainWindow):
             message, values = "Tonprobe bereit. Beide Spuren lassen sich einzeln anhören.", {}
         elif valid:
             message, values = "Gespeichert in {folder}", {"folder": entry.folder}
+            try:
+                self.plan_states[entry] = choose_mode(entry, read_plan(entry)["mode"])
+            except (OSError, ValueError):
+                message, values = "Aufnahme gespeichert. Der Verarbeitungsplan konnte nicht gespeichert werden.", {}
         else:
             message, values = "Aufnahme unvollständig. {detail}", {"detail": detail or entry.folder}
+            if not self.testing:
+                try:
+                    update_plan(entry, mode="manual", state="error")
+                except (OSError, ValueError):
+                    pass
         if not self.testing:
             self.reload_history(entry)
+            self.record_mode.setCurrentIndex(self.record_mode.findData(default_mode(self.settings)))
         self.set_status(message, prefix=self.capture_error, **values)
         self.controls()
         if self.closing:
             self.close()
+        elif valid and not self.testing:
+            QTimer.singleShot(0, self.schedule_tick)
 
     def stop_playback(self):
         if self.player.state() != QProcess.ProcessState.NotRunning:
@@ -798,6 +1176,12 @@ class Window(QMainWindow):
         self.set_status("Aufnahme gelöscht · {name}", name=entry.stem)
 
     def closeEvent(self, event):
+        self.closing = True
+        if self.plan_check is not None:
+            process, self.plan_check = self.plan_check, None
+            process.kill()
+            process.waitForFinished(1000)
+            process.deleteLater()
         if self.startup_check:
             process = self.startup_check
             self.startup_check = None
@@ -806,6 +1190,7 @@ class Window(QMainWindow):
             process.waitForFinished(1500)
             process.deleteLater()
         if self.transcript_dialog and not self.transcript_dialog.close():
+            self.closing = False
             event.ignore()
             return
         if self.session:
@@ -825,6 +1210,9 @@ class Window(QMainWindow):
             process.kill()
             process.waitForFinished(1000)
         self.stop_playback()
+        self.plan_timer.stop()
+        self.processing_lock.unlock()
+        self.settings.sync()
         self.audio.close_capture()
         self.devices.kill()
         self.devices.waitForFinished(1000)

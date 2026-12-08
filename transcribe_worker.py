@@ -11,17 +11,12 @@ from i18n import WorkerMessage, tr
 from session_log import diagnostic_fields
 from model_cache import MissingCachedModel
 from recording import Recording
+from result_status import inspect_results, read_existing_srt, source_details
 from speaker_names import apply_names, refresh_speaker_exports
-from transcripts import TranscriptFiles, export_result, load_result, render_result, save_result, source_fingerprint
+from transcripts import adopt_base_srt, export_result, load_result, render_result, save_result, source_fingerprint
 
 AUDIO_EXTENSIONS = {".flac", ".wav", ".ogg", ".opus", ".mp3"}
 EVENT_PREFIX = "meeting2txt-event "
-
-
-def source_details(source):
-    if isinstance(source, Recording):
-        return list(source.paths), TranscriptFiles.for_recording(source)
-    return [source], TranscriptFiles.for_import(source)
 
 
 def request_for(source):
@@ -49,9 +44,6 @@ def notify(event, text, **details):
 
 
 def run(source, speakers, *, remote=None):
-    if not remote or speakers:
-        import speech
-
     def progress(message):
         notify("progress", message)
 
@@ -69,6 +61,12 @@ def run(source, speakers, *, remote=None):
         return load_result(files, paths, verified_sources=fingerprint, with_revision=True)
 
     base = base_checkpoint()
+    if base is None and not files.base_json.exists():
+        status = inspect_results(source)
+        if status["legacy_base"]:
+            segments, _ = read_existing_srt(source, Path(status["legacy_base"]))
+            adopt_base_srt(files, paths, segments, expected_sources=fingerprint)
+            base = base_checkpoint()
     if base is None:
         if not os.access(files.prefix.parent, os.W_OK):
             raise PermissionError(WorkerMessage("Im Ordner der Aufnahme fehlt die Schreibberechtigung: {folder}",
@@ -77,6 +75,7 @@ def run(source, speakers, *, remote=None):
             from remote_transcription import transcribe
             segments = transcribe(paths, progress, preview=preview, percent=percent, **remote)
         else:
+            import speech
             segments = speech.transcribe(paths, progress, preview=preview, percent=percent)
         if isinstance(source, Recording) and len(paths) == 1:
             for segment in segments:
@@ -90,6 +89,7 @@ def run(source, speakers, *, remote=None):
     export_result(files.base_txt, segments, "txt", overwrite=True)
     notify("base", WorkerMessage("Basistranskript gespeichert." if segments else "Keine Sprache erkannt."))
     if speakers and load_result(files, paths, speakers=True, verified_sources=fingerprint) is None:
+        import speech
         enriched = (segments if isinstance(source, Recording) and source.tracks == ("Mikro",)
                     else speech.diarize(paths, segments, progress, percent=percent))
         progress(WorkerMessage("Transkript mit Sprecherzuordnung wird gespeichert …"))
@@ -102,6 +102,8 @@ def run(source, speakers, *, remote=None):
 
 
 def main():
+    if os.environ.pop("MEETING2TXT_WORKER_SESSION", "") == "1":
+        os.setsid()
     parser = argparse.ArgumentParser(description=tr("Audio lokal oder über eine API transkribieren."))
     parser.add_argument("--speakers", action="store_true")
     parser.add_argument("--threads", type=int, default=4)

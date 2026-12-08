@@ -119,7 +119,9 @@ exit 0
         self.assertTrue((self.data / "meeting2txt/app/install.sh").exists())
         self.assertTrue((self.data / "meeting2txt/app/ANLEITUNG.md").exists())
         for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "MANUAL.en.md",
-                     "cli_i18n.sh", "i18n.py", "docs/main-window-en.png", "locales/en/settings.json"):
+                     "cli_i18n.sh", "i18n.py", "docs/main-window-en.png", "locales/en/settings.json",
+                     "recording_table.py", "processing_plan.py", "result_status.py",
+                     "locales/en/recording_table.json", "locales/en/plan.json"):
             self.assertEqual((self.data / "meeting2txt/app" / name).read_bytes(),
                              (INSTALLER.parent / name).read_bytes())
         self.assertTrue(os.access(self.data / "meeting2txt/app/install.sh", os.X_OK))

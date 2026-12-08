@@ -463,6 +463,23 @@ def save_result(files, paths, segments, *, speakers=False, expected_sources=None
         _finish_publication(path, document)
 
 
+def adopt_base_srt(files, paths, segments, *, expected_sources):
+    """Checkpoint readable legacy subtitles while preserving every original SRT byte."""
+    _validate(segments, len(paths))
+    with _source_transaction(files, paths, expected_sources, refresh=True) as signature:
+        if not _same_audio(signature, expected_sources):
+            raise RuntimeError(WorkerMessage("Die Audioquelle hat sich während der Verarbeitung geändert."))
+        previous = _document(files, False)
+        if previous is not None:
+            if _current(previous, signature):
+                return
+            raise ValueError(WorkerMessage("Das Basistranskript fehlt oder hat sich geändert."))
+        document = dict(format="meeting2txt", version=1, variant="base",
+                        sources=list(map(astuple, signature)), revision=uuid.uuid4().hex,
+                        segments=segments, srt_sha256=_digest(render_result(segments, "srt").encode("utf-8")))
+        _write_document(files.base_json, document, overwrite=False)
+
+
 def sidecars_to_move(before, after):
     """Caller holds the directory lock. Only move artifacts of known origin."""
     moves = []
@@ -483,7 +500,9 @@ def sidecars_to_move(before, after):
                 moves.append((src_srt, dst_srt))
     from speaker_names import load_assignments, names_path, named_srt_path
     for source, target in ((before.base_txt, after.base_txt),
-                           (before.speakers_txt, after.speakers_txt)):
+                           (before.speakers_txt, after.speakers_txt),
+                           (before.prefix.with_name(before.prefix.name + ".plan.json"),
+                            after.prefix.with_name(after.prefix.name + ".plan.json"))):
         if source.exists():
             if os.path.lexists(target):
                 raise FileExistsError(WorkerMessage("Zieldatei existiert bereits: {file}", file=target.name))

@@ -93,6 +93,7 @@ def exercise():
     from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
     from PySide6.QtGui import QDesktopServices
     from recording import Recording
+    from recording_table import DURATION, SIZE
     from redaction_dialog import RedactionDialog
     from text_processing_dialog import REDACTION, TextJob, TextProcessingDialog
     from settings_dialog import SettingsDialog
@@ -371,10 +372,11 @@ def exercise():
     with patch.object(QFileDialog, "getExistingDirectory", return_value=str(project)):
         window.choose.click()
     assert window.selected() == entry
-    wait_for(window, lambda: "MB" in window.history.currentItem().text())
+    wait_for(window, lambda: "MB" in window.history.item(window.history.currentRow(), SIZE).text())
     size = f"{sum(path.stat().st_size for path in entry.paths) / 1_000_000:.2f}"
-    details = f"0.03 min · {size} MB"
-    assert (details.replace(".", ",") if lang == "de" else details) in window.history.currentItem().text()
+    details = f"{size} MB"
+    assert window.history.item(window.history.currentRow(), DURATION).text() == "00:02"
+    assert (details.replace(".", ",") if lang == "de" else details) == window.history.item(window.history.currentRow(), SIZE).text()
     window.transcribe_button.click()
     job = window.transcript_dialog
     wait_idle(job)
@@ -608,25 +610,27 @@ def exercise():
     window.settings.setValue("appearance/theme", "dark")
     app.setStyle("Fusion")
     apply_theme(window.settings)
-    window.resize(800, 760)
+    window.resize(1000, 980)
     window.folder.setText("~/Meetings")
     window.title.setText("Projektabstimmung" if lang == "de" else "Project planning")
     window.mic.populate({"demo-mic": "USB-Headset"}, "demo-mic")
     window.output.populate({"demo-output": "Headset-Ausgabe" if lang == "de" else "Headset output"}, "demo-output")
-    demo_history = (
-        "2026-12-03   09:00:00    Projektabstimmung    ·    32 min · 14,6 MB",
-        "2026-12-02   14:30:00    Teamrunde    ·    24 min · 11,2 MB",
-        "2026-12-01   10:15:00    Technik-Workshop    ·    48 min · 22,4 MB",
-    )
-    if lang == "en":
-        demo_history = (
-            "2026-12-03   09:00:00    Project planning    ·    32 min · 14.6 MB",
-            "2026-12-02   14:30:00    Team meeting    ·    24 min · 11.2 MB",
-            "2026-12-01   10:15:00    Technical workshop    ·    48 min · 22.4 MB",
-        )
-    window.history.clear()
-    window.history.addItems(demo_history)
-    window.history.setCurrentRow(0)
+    names = ("Projektabstimmung", "Teamrunde", "Technik-Workshop", "Neue Aufnahme") if lang == "de" else (
+        "Project planning", "Team meeting", "Technical workshop", "New recording")
+    window.plan_timer.stop()
+    window.history.clear_recordings()
+    for day, stamp, title, mode, state, seconds, size, transcript_ready, speakers_ready in (
+            ("2026-12-03", "09-00-00", names[0], "immediate", "running", 1934, 14_600_000, True, False),
+            ("2026-12-02", "14-30-00", names[1], "scheduled", "pending", 1448, 11_200_000, True, False),
+            ("2026-12-01", "10-15-00", names[2], "manual", "done", 2912, 22_400_000, True, True),
+            ("2026-12-01", "08-45-00", names[3], "manual", "idle", 360, 3_300_000, False, False)):
+        demo = Recording(Path("/demo") / day / (stamp + " " + title), stamp, title)
+        plan = {"mode": mode, "state": state}
+        window.plan_states[demo] = plan
+        window.history.add_recording(demo, plan)
+        window.history.update_details(demo, {"seconds": seconds, "bytes": size,
+                                            "results": {"transcript": transcript_ready, "speakers": speakers_ready}})
+    window.history.selectRow(0)
     window.audio.ready = True
     window.controls()
     for action in (window.transcribe_button, window.rename, window.delete_button):
@@ -637,6 +641,14 @@ def exercise():
     for source, level in ((window.mic, -16), (window.output, -23)):
         source.appearance = "dark"
         source.display(level)
+    window.history.update_progress(window.history.recording_at(0), 42, tr("Spracherkennung"))
+    window.processing_status.setText(names[0] + " · " + tr("Spracherkennung"))
+    window.processing_progress.setValue(42)
+    window.processing_progress.setFormat(tr("Spracherkennung") + " · %p %")
+    window.processing_progress.show()
+    window.processing_cancel.show()
+    window.processing_cancel.setEnabled(True)
+    app.processEvents()
     assert window.grab().save(str(root / "hauptfenster.png"), "PNG")
     window.close()
     app.processEvents()

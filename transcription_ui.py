@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import signal
 import shutil
 import sys
 from session_log import component
@@ -24,6 +25,7 @@ from i18n import render_message, tr
 from cpu_limits import max_transcription_threads
 from playback_dialog import PlaybackControls
 from recording import Recording
+from result_status import subtitle_candidates
 from remote_transcription import DEFAULT_SERVER_MODEL, OPENAI_MODEL, OPENAI_URL, endpoint
 from redaction_dialog import RedactionDialog
 from settings_dialog import SettingsDialog
@@ -74,6 +76,9 @@ def text_label(text):
 
 class TranscriptDialog(QDialog):
     busy_changed = Signal()
+    progress_changed = Signal()
+    job_started = Signal()
+    job_completed = Signal(str)
 
     def __init__(self, source, settings, parent=None):
         super().__init__(parent)
@@ -97,6 +102,8 @@ class TranscriptDialog(QDialog):
         self.missing_model = None
         self.cancelled = False
         self.requested_speakers = False
+        self.automatic = False
+        self.cancel_group_pid = 0
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
@@ -153,6 +160,7 @@ class TranscriptDialog(QDialog):
         progress_row = QHBoxLayout()
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
+        self.progress_bar.valueChanged.connect(self.progress_changed)
         self.progress_bar.hide()
         progress_row.addWidget(self.progress_bar, 1)
         self.cpu_label = text_label("")
@@ -254,11 +262,13 @@ class TranscriptDialog(QDialog):
         self._status = (text, values, extra)
         message = render_message({"source": text, "values": values or {}})
         self.job_status.setText(" ".join([message, *(tr(line) for line in extra)]))
+        self.progress_changed.emit()
 
     def show_phase(self, phase):
         self.progress_phase = phase
         label = render_message(phase) if isinstance(phase, dict) else tr(phase)
         self.progress_bar.setFormat(label + " · %p %")
+        self.progress_changed.emit()
 
     @staticmethod
     def draft_line(part):
@@ -407,18 +417,7 @@ class TranscriptDialog(QDialog):
         return results, error
 
     def subtitle_candidates(self):
-        ordered = [named_srt_path(self.files), self.files.speakers_srt, self.files.base_srt]
-        if isinstance(self.source, Recording):
-            folder = self.source.folder
-            stem = self.source.stem
-            dedicated = folder.name == stem
-            if folder.is_dir():
-                ordered.extend(path for path in sorted(folder.iterdir())
-                               if path.suffix.lower() == ".srt" and (
-                                   dedicated or path.stem == stem or path.name.startswith(stem + " – ")))
-        else:
-            ordered.append(self.source.with_suffix(".srt"))
-        return dict.fromkeys(ordered)
+        return subtitle_candidates(self.source, self.files)
 
     def reload_results(self, prefer_speakers=False, finished=None, verify_audio=False):
         def display(payload, error):
@@ -588,9 +587,9 @@ class TranscriptDialog(QDialog):
             self.check_models()
             self.controls()
 
-    def run(self):
+    def run(self, *, automatic=False):
         if self.process or self.file_tasks:
-            return
+            return False
         backend = self.backend()
         log.info(tr("Auftrag angefordert · Anbieter=%s"), backend)
         remote = backend in ("openai", "server")
@@ -622,14 +621,15 @@ class TranscriptDialog(QDialog):
             except ValueError as error:
                 self.show_status(str(error))
                 return
-            confirmation = QMessageBox(self)
-            confirmation.setWindowTitle(tr("Audio übertragen"))
-            confirmation.setTextFormat(Qt.TextFormat.PlainText)
-            confirmation.setText(tr("Die ausgewählten Audiospuren werden zur Transkription gesendet.\n\nZiel: {url}", url=url))
-            confirmation.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-            confirmation.setDefaultButton(QMessageBox.StandardButton.No)
-            if confirmation.exec() != QMessageBox.StandardButton.Yes:
-                return
+            if not automatic:
+                confirmation = QMessageBox(self)
+                confirmation.setWindowTitle(tr("Audio übertragen"))
+                confirmation.setTextFormat(Qt.TextFormat.PlainText)
+                confirmation.setText(tr("Die ausgewählten Audiospuren werden zur Transkription gesendet.\n\nZiel: {url}", url=url))
+                confirmation.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+                confirmation.setDefaultButton(QMessageBox.StandardButton.No)
+                if confirmation.exec() != QMessageBox.StandardButton.Yes:
+                    return False
             api_args = ["--api-url", url, "--api-model", model]
         python = Path(sys.executable) if remote else python_for_whisperx(self.settings)
         if not python or not python.is_file() or not os.access(python, os.X_OK):
@@ -638,6 +638,12 @@ class TranscriptDialog(QDialog):
                 return
             self.show_status("WhisperX-Umgebung fehlt. Bitte die Installation erneut ausführen.")
             return
+        owner = self.parent()
+        if owner and hasattr(owner, "acquire_processing") and not owner.acquire_processing(self):
+            self.show_status("Ein anderer Transkriptionsauftrag läuft bereits.")
+            return False
+        self.automatic = automatic
+        self.cancel_group_pid = 0
         process = QProcess(self)
         self.process = process
         self.cancelled = False
@@ -649,7 +655,9 @@ class TranscriptDialog(QDialog):
         env.insert("PYTHONIOENCODING", "utf-8")
         env.remove("OPENAI_API_KEY")
         env.remove("MEETING2TXT_SERVER_API_KEY")
+        env.remove("MEETING2TXT_TEXT_SERVER_API_KEY")
         env.insert("MEETING2TXT_WORKER_API_KEY", key)
+        env.insert("MEETING2TXT_WORKER_SESSION", "1")
         set_cache_environment(self.settings, env)
         process.setProcessEnvironment(env)
         process.readyReadStandardOutput.connect(self.read_events)
@@ -673,10 +681,12 @@ class TranscriptDialog(QDialog):
         self.elapsed.start()
         self.show_elapsed()
         self.elapsed_timer.start()
+        self.job_started.emit()
         self.controls()
         self.busy_changed.emit()
         log.info(tr("Worker startet · Sprecherzuordnung=%s"), self.requested_speakers)
         process.start(str(python), args)
+        return True
 
     def read_events(self):
         while self.process and self.process.canReadLine():
@@ -749,6 +759,11 @@ class TranscriptDialog(QDialog):
         self.cpu_label.clear()
         self.cpu_sample = None
         process, self.process = self.process, None
+        if self.cancelled and self.cancel_group_pid > 0:
+            try:
+                os.killpg(self.cancel_group_pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
         process.deleteLater()
         self.reload_results(prefer_speakers=self.requested_speakers,
                             finished=lambda issue: self.job_result(code, issue))
@@ -776,14 +791,28 @@ class TranscriptDialog(QDialog):
         if code and self.missing_model == "pyannote/speaker-diarization-community-1":
             extra.append("Über „Modell einrichten …“ gelangen Sie zur Einrichtung in den Einstellungen.")
         self.show_status(message, values, extra)
+        state = ("cancelled" if self.cancelled else "error" if code or
+                 self.requested_speakers not in self.results else "done")
+        self.job_completed.emit(state)
 
     def cancel(self):
         if self.process:
             log.info(tr("Abbruch angefordert"))
             self.cancelled = True
             process = self.process
-            process.terminate()
-            QTimer.singleShot(1800, self, lambda: process.kill() if self.process is process else None)
+            pid = int(process.processId())
+            self.cancel_group_pid = pid
+            def stop(force=False):
+                # The worker creates its own session so FFmpeg children stop as well.
+                try:
+                    if pid <= 0:
+                        raise ProcessLookupError
+                    os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
+                    if self.process is process:
+                        process.kill() if force else process.terminate()
+            stop()
+            QTimer.singleShot(1800, self, lambda: stop(True))
             self.show_status("Auftrag wird beendet …")
             self.controls()
 
