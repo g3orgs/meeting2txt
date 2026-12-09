@@ -55,6 +55,7 @@ def exercise():
     settings = QSettings("meeting2txt", "recorder")
     settings.setValue("language", os.environ["M2T_TEST_LANGUAGE"])
     settings.setValue("models/base_prompt_shown", True)
+    settings.setValue("transcript/prevent_sleep", False)
     settings.setValue("audio/format", "flac")
     settings.setValue("plan/enabled", False)
     window = Window()

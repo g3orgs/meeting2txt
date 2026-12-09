@@ -111,6 +111,7 @@ def exercise():
     start_log(VERSION)
     app = QApplication([])
     QSettings("meeting2txt", "recorder").setValue("models/base_prompt_shown", True)
+    QSettings("meeting2txt", "recorder").setValue("transcript/prevent_sleep", False)
     window = Window()
     window.show()
     assert any(label.text() == f"V {VERSION}" for label in window.findChildren(QLabel))

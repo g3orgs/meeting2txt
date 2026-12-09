@@ -128,6 +128,10 @@ Choose the format and quality for future recordings under **Settings → Recordi
 
 ## Transcribe, assign names and export
 
+**Prevent standby**, next to **CPU threads**, enables a temporary sleep inhibitor. It is on by default and your choice is saved. The inhibitor covers the entire transcription and speaker-identification job, including automatic and cloud jobs. It is released when the job completes, is cancelled, or the window closes. You can also switch it off and on during a job.
+
+This uses `systemd-inhibit`. If it is unavailable or the system refuses the inhibitor, the button shows **Standby protection unavailable**; its tooltip and the debug log explain why. Processing continues without standby protection. Your general power settings are preserved. No inhibitor is held while the app is only waiting for a scheduled start.
+
 1. **Open the recording.** In the project list, select a meeting and click **Listen / transcribe …**. To transcribe a file in its original location, use **Open audio file …** for a FLAC, WAV, OGG, MP3 or Opus file. To add an external file to the project list, use **Import into project …**. This copies it into a new recording folder and converts WAV to FLAC.
 2. **Start transcription.** Optionally enable **Identify speakers**, then click **Transcribe**. The window shows elapsed time, total CPU usage and progress for the current phase. With WhisperX you see provisional text as it recognises speech. The base transcript is ready after timestamp alignment. Speaker identification, if selected, follows with its own progress indicator. You can cancel the job.
 3. **Read the tracks.** **Me** identifies the microphone and **Conversation** identifies the call. Each track is transcribed separately. Segments from your microphone and the call are ordered by start time. An imported file is processed as a single track.

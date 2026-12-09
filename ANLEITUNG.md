@@ -110,6 +110,10 @@ Unter **⚙ → Aufnahme** gelten Format und Qualität für alle danach gestarte
 
 ## Transkribieren
 
+Neben **CPU-Threads** schaltet **Standby verhindern** eine vorübergehende Standby-Sperre ein. Der Schalter ist standardmäßig eingeschaltet; deine Auswahl bleibt gespeichert. Die Sperre gilt während der gesamten Transkription und Sprechererkennung, auch bei automatischen Aufträgen und Cloud-Verarbeitung. Nach Abschluss, Abbruch oder Schließen des Fensters wird sie freigegeben. Du kannst sie auch während eines Auftrags aus- und einschalten.
+
+Die App verwendet dafür `systemd-inhibit`. Fehlt das Programm oder verweigert das System die Sperre, zeigt der Button **Standby-Schutz fehlt**; der Tooltip und das Debug-Protokoll nennen den Grund. Die Verarbeitung läuft dann ohne Standby-Schutz weiter. Die allgemeinen Energiespareinstellungen bleiben erhalten. Während die App nur auf einen geplanten Start wartet, ist keine Sperre aktiv.
+
 1. Eine Aufnahme in der Liste markieren und **Anhören / Transkribieren …** wählen. Für eine vorhandene FLAC-, WAV-, OGG-, MP3- oder Opus-Datei **Audiodatei öffnen …** verwenden. Diese Datei wird direkt transkribiert. Mit **Ins Projekt importieren …** wird eine fremde Audiodatei dagegen in einen neuen Aufnahmeordner des gewählten Projekts kopiert und in der Projektliste angezeigt. WAV wird dabei in FLAC umgewandelt.
 2. Im Transkriptfenster bei Bedarf **Sprecher unterscheiden** aktivieren und **Transkribieren** anklicken. Die Anzeige zeigt Laufzeit, CPU-Gesamtauslastung und den Fortschritt der aktuellen Phase. Vorläufiger Text erscheint, sobald WhisperX einen Sprachabschnitt erkannt hat. Nach dem Zeitabgleich ist das Basistranskript verfügbar. Wenn Sprecher unterschieden werden sollen, läuft anschließend die Sprecherzuordnung mit eigener Prozentanzeige. Der Auftrag lässt sich über **Abbrechen** stoppen.
 3. Bei Recorder-Aufnahmen steht **Ich** für das Mikrofon und **Gespräch** für den Wiedergabeton. Die App transkribiert jede vorhandene Spur und sortiert die Segmente nach Startzeit. Beim Dateiimport verarbeitet sie die Datei als eine gemeinsame Spur.

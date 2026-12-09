@@ -1,0 +1,14 @@
+{
+  "Standby verhindern": "Prevent standby",
+  "Standby-Schutz aktiv": "Standby protection active",
+  "Standby-Schutz startet …": "Starting standby protection …",
+  "Standby-Schutz fehlt": "Standby protection unavailable",
+  "Standby während der Transkription verhindern": "Prevent standby during transcription",
+  "Verhindert automatischen Standby während Transkription und Sprechererkennung. Nach Abschluss, Abbruch oder Schließen wird die Sperre aufgehoben. Die Auswahl wird gespeichert.": "Prevents automatic standby during transcription and speaker identification. The lock is released after completion, cancellation or closing. Your choice is saved.",
+  "Standby-Schutz fehlgeschlagen: %s": "Standby protection failed: %s",
+  "Standby-Schutz nicht verfügbar. {detail}": "Standby protection unavailable. {detail}",
+  "systemd-inhibit ist nicht verfügbar. Der Standby-Schutz konnte nicht aktiviert werden.": "systemd-inhibit is unavailable. Could not activate standby protection.",
+  "Der Standby-Schutz konnte nicht gehalten werden.": "Could not maintain standby protection.",
+  "Zeitlimit beim Aktivieren des Standby-Schutzes überschritten.": "Timed out while activating standby protection.",
+  "Transkription läuft": "Transcription in progress"
+}

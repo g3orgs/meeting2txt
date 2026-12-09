@@ -23,6 +23,7 @@ from cyber_button import CyberButton as QPushButton
 from api_credentials import saved_api_key, saved_openai_key
 from i18n import render_message, tr
 from cpu_limits import max_transcription_threads
+from power_inhibitor import SleepInhibitor
 from playback_dialog import PlaybackControls
 from recording import Recording
 from result_status import subtitle_candidates
@@ -105,6 +106,13 @@ class TranscriptDialog(QDialog):
         self.requested_speakers = False
         self.automatic = False
         self.cancel_group_pid = 0
+        self.processing_active = False
+        self.pending_worker = None
+        self.sleep_protection = SleepInhibitor(self)
+        self.sleep_protection.ready.connect(self.launch_pending_worker)
+        self.sleep_protection.failed.connect(self.sleep_protection_failed)
+        self.sleep_protection.changed.connect(self.update_sleep_button)
+        self.finished.connect(self.release_sleep_protection)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
@@ -150,6 +158,11 @@ class TranscriptDialog(QDialog):
         self.cpu_option.setBuddy(self.cpu_threads)
         actions.addWidget(self.cpu_option)
         actions.addWidget(self.cpu_threads)
+        self.prevent_sleep = QPushButton()
+        self.prevent_sleep.setCheckable(True)
+        self.prevent_sleep.setChecked(self.settings.value("transcript/prevent_sleep", True, type=bool))
+        self.prevent_sleep.toggled.connect(self.change_sleep_protection)
+        actions.addWidget(self.prevent_sleep)
         actions.addStretch()
         self.elapsed = QElapsedTimer()
         self.elapsed_label = text_label("")
@@ -225,6 +238,7 @@ class TranscriptDialog(QDialog):
         self.cancel_button.setText(tr("Abbrechen"))
         self.cpu_option.setText(tr("CPU-Threads"))
         self.cpu_threads.setAccessibleName(tr("CPU-Threads für die Transkription"))
+        self.update_sleep_button()
         self.progress_bar.setAccessibleName(tr("Fortschritt der aktuellen Phase"))
         self.variant.setAccessibleName(tr("Transkriptfassung"))
         self.draft_label.setText(tr("Vorläufiger Text"))
@@ -602,6 +616,54 @@ class TranscriptDialog(QDialog):
     def cloud_speaker_model_selected(self):
         return self.backend() == "openai" and is_diarization_model(selected_openai_model(self.settings))
 
+    def update_sleep_button(self):
+        checked = self.prevent_sleep.isChecked()
+        if checked and self.processing_active and self.sleep_protection.error:
+            text = tr("Standby-Schutz fehlt")
+        elif checked and self.sleep_protection.active:
+            text = tr("Standby-Schutz aktiv")
+        elif checked and self.processing_active:
+            text = tr("Standby-Schutz startet …")
+        else:
+            text = tr("Standby verhindern")
+        self.prevent_sleep.setText(text)
+        self.prevent_sleep.setAccessibleName(tr("Standby während der Transkription verhindern"))
+        hint = tr("Verhindert automatischen Standby während Transkription und Sprechererkennung. "
+                  "Nach Abschluss, Abbruch oder Schließen wird die Sperre aufgehoben. Die Auswahl wird gespeichert.")
+        if checked and self.sleep_protection.error:
+            hint += "\n" + self.sleep_protection.error
+        self.prevent_sleep.setToolTip(hint)
+
+    def change_sleep_protection(self, checked):
+        self.settings.setValue("transcript/prevent_sleep", checked)
+        self.settings.sync()
+        if checked and self.processing_active:
+            self.sleep_protection.start()
+        elif not checked:
+            self.sleep_protection.stop()
+            self.launch_pending_worker()
+        self.update_sleep_button()
+
+    def launch_pending_worker(self):
+        pending, self.pending_worker = self.pending_worker, None
+        if pending is None:
+            return
+        process, python, args = pending
+        if self.process is process and not self.cancelled:
+            process.start(python, args)
+
+    def sleep_protection_failed(self, message):
+        log.warning(tr("Standby-Schutz fehlgeschlagen: %s"), message)
+        self.update_sleep_button()
+        if self.processing_active:
+            self.show_status("Standby-Schutz nicht verfügbar. {detail}", {"detail": message})
+        self.launch_pending_worker()
+
+    def release_sleep_protection(self, *_):
+        self.pending_worker = None
+        self.processing_active = False
+        self.sleep_protection.shutdown()
+
     def setup_transcription(self):
         dialog = SettingsDialog(self.settings, self, section="Transkription", update_window=self.parent())
         if dialog.exec():
@@ -682,6 +744,7 @@ class TranscriptDialog(QDialog):
             self.show_status("Ein anderer Transkriptionsauftrag läuft bereits.")
             return False
         self.automatic = automatic
+        self.processing_active = True
         self.cancel_group_pid = 0
         process = QProcess(self)
         self.process = process
@@ -724,7 +787,12 @@ class TranscriptDialog(QDialog):
         self.controls()
         self.busy_changed.emit()
         log.info(tr("Worker startet · Sprecherzuordnung=%s"), self.requested_speakers)
-        process.start(str(python), args)
+        self.update_sleep_button()
+        if self.prevent_sleep.isChecked():
+            self.pending_worker = (process, str(python), args)
+            self.sleep_protection.start()
+        else:
+            process.start(str(python), args)
         return True
 
     def read_events(self):
@@ -774,7 +842,7 @@ class TranscriptDialog(QDialog):
             self.show_status(message["source"], message.get("values"))
 
     def read_errors(self):
-        if self.process:
+        if self.process and self.process.isOpen():
             new = bytes(self.process.readAllStandardError()).decode("utf-8", errors="replace")
             self.diagnostic = (self.diagnostic + new)[-4000:]
 
@@ -810,6 +878,9 @@ class TranscriptDialog(QDialog):
         self.busy_changed.emit()
 
     def job_result(self, code, issue):
+        self.processing_active = False
+        self.sleep_protection.stop()
+        self.update_sleep_button()
         if not code and not self.cancelled and self.requested_speakers in self.results:
             self.progress_bar.setRange(0, 100)
             self.progress_bar.setValue(100)
@@ -840,6 +911,11 @@ class TranscriptDialog(QDialog):
             log.info(tr("Abbruch angefordert"))
             self.cancelled = True
             process = self.process
+            if self.pending_worker is not None:
+                self.pending_worker = None
+                self.sleep_protection.stop()
+                self.finished_job(-1)
+                return
             pid = int(process.processId())
             self.cancel_group_pid = pid
             def stop(force=False):

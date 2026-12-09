@@ -48,8 +48,8 @@ class CyberButton(QPushButton):
             fill = QColor("#67e8f9" if hovered else "#22d3ee")
             border, ink = QColor("#9df4ff"), QColor("#001018")
         else:
-            fill = QColor("#0e3545" if hovered or pressed else "#020617")
-            border = QColor("#67e8f9" if hovered else "#0e9abb")
+            fill = QColor("#0e3545" if hovered or pressed or self.isChecked() else "#020617")
+            border = QColor("#67e8f9" if hovered or self.isChecked() else "#0e9abb")
             ink = QColor("#d1fae5")
         if pressed and enabled:
             fill = fill.darker(125)

@@ -164,6 +164,7 @@ class ServerApiKeyTest(unittest.TestCase):
                 runner = Mock(settings=self.settings, process=None, file_tasks=[])
                 runner.backend.return_value = "server"
                 runner.cpu_threads.value.return_value = 1
+                runner.prevent_sleep.isChecked.return_value = False
                 with (patch.dict(os.environ, {"MEETING2TXT_SERVER_API_KEY": environment}),
                       patch("transcription_ui.QMessageBox") as confirmation,
                       patch("transcription_ui.QProcess") as process,

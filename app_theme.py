@@ -94,6 +94,7 @@ def apply_theme(settings, app=None):
         QPushButton { background: %(surface)s; color: %(text)s; border: 1px solid %(border)s;
             border-radius: %(radius)s; padding: 8px 12px; min-height: 19px; }
         QPushButton:hover { background: %(hover)s; }
+        QPushButton:checked { background: %(selected)s; color: %(selected_text)s; border-color: %(accent)s; }
         QPushButton:focus { border: 2px solid %(accent)s; padding: 7px 11px; }
         QPushButton#record, QPushButton#primary { background: %(accent)s;
             border-color: %(accent)s; color: %(accent_text)s; font-weight: 700; }
