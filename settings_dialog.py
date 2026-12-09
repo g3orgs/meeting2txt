@@ -24,6 +24,7 @@ from base_model_setup_dialog import BaseModelSetupDialog, RedactionModelSetupDia
 from model_cache import configured_cache, default_cache, delete_model
 from app_update import REPO_URL
 from text_processing_dialog import TextOptions
+from prompt_profiles_dialog import ProfileManagerDialog
 from remote_transcription import (DEFAULT_SERVER_MODEL, OPENAI_MODELS, OPENAI_SPEAKER_MODEL, endpoint,
                                   is_diarization_model, selected_openai_model, selected_speaker_model, validate_model)
 from processing_plan import MODES, WEEKDAYS, default_mode, schedule
@@ -458,12 +459,23 @@ class SettingsDialog(QDialog):
         self.text_options = TextOptions(self.settings, page, editing=True,
                                         openai_key=lambda: self.openai_key.text().strip())
         layout.addWidget(self.text_options)
+        self.manage_profiles_button = QPushButton(tr("Profile verwalten …"))
+        self.manage_profiles_button.clicked.connect(self.manage_text_profiles)
+        layout.addWidget(self.manage_profiles_button)
         hint = QLabel(tr("Lokales Qwen-Modell unter Modelle herunterladen. OpenAI verwendet den API-Schlüssel "
                       "aus Transkription. Server-Schlüssel erfordern HTTPS."))
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addStretch()
         return page
+
+    def manage_text_profiles(self):
+        try:
+            dialog = ProfileManagerDialog(self.settings, self)
+            dialog.exec()
+            dialog.deleteLater()
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, tr("Nacharbeitsprofile"), str(error))
 
     def audio_page(self):
         page = QWidget()

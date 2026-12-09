@@ -17,17 +17,14 @@ from session_log import component
 from model_cache import set_cache_environment
 from remote_transcription import OPENAI_URL, endpoint
 from text_worker import DEFAULT_OPENAI_MODEL, LOCAL_MODEL
+from prompt_profiles import (DEFAULT_TEMPLATES, REDACTION, SELECTED_PROFILE_KEY, default_profiles,
+                             edited_profile, load_profiles, profile_name, profile_prompt, save_profiles)
+from prompt_profiles_dialog import ProfileManagerDialog
 
 log = component("nacharbeit")
 
 PROVIDERS = {"local": "Lokal", "openai": "OpenAI", "server": "Eigener Server"}
-TEMPLATES = {
-    "Kurzes Meetingprotokoll": "Erstelle ein kurzes deutsches Meetingprotokoll mit Themen, Beschlüssen, Aufgaben und offenen Punkten.",
-    "Aufgaben und Beschlüsse": "Liste Aufgaben und Beschlüsse auf. Nenne Verantwortliche und Fristen nur, wenn sie im Transkript ausdrücklich genannt werden.",
-    "Eigener Prompt": "",
-    "Private Stellen bereinigen": "",
-}
-REDACTION = "Private Stellen bereinigen"
+TEMPLATES = {**DEFAULT_TEMPLATES, REDACTION: ""}
 
 
 class TextJob(QProcess):
@@ -228,14 +225,32 @@ class TextProcessingDialog(QDialog):
         self.output_path, self.protected = output_path, protected
         self.redact = redact
         self.job = None
+        self.profile_error = ""
+        try:
+            self.profiles = load_profiles(settings)
+        except (OSError, ValueError) as error:
+            self.profiles = default_profiles()
+            self.profile_error = str(error)
+        self.profile_drafts = {}
+        self.current_profile = None
         layout = QVBoxLayout(self)
         self.options = TextOptions(settings, self)
         layout.addWidget(self.options)
         self.template = QComboBox()
-        for name in TEMPLATES:
-            self.template.addItem(tr(name), name)
-        self.template.setAccessibleName(tr("Vorlage"))
-        layout.addWidget(self.template)
+        self.template.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.template.setMinimumContentsLength(18)
+        self.template.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.template.setAccessibleName(tr("Nacharbeitsprofil"))
+        profile_row = QHBoxLayout()
+        profile_row.addWidget(self.template, 1)
+        self.profile_save_button = QPushButton(tr("Profil speichern"))
+        self.profile_save_button.setToolTip(tr("Den aktuellen Arbeitsauftrag dauerhaft im ausgewählten Profil speichern."))
+        self.profile_save_button.clicked.connect(self.save_profile)
+        profile_row.addWidget(self.profile_save_button)
+        self.manage_profiles_button = QPushButton(tr("Profile verwalten …"))
+        self.manage_profiles_button.clicked.connect(self.manage_profiles)
+        profile_row.addWidget(self.manage_profiles_button)
+        layout.addLayout(profile_row)
         self.prompt = QPlainTextEdit()
         self.prompt.setAccessibleName(tr("Arbeitsauftrag"))
         self.prompt.setMaximumHeight(95)
@@ -269,22 +284,109 @@ class TextProcessingDialog(QDialog):
             actions.addWidget(widget)
         layout.addLayout(actions)
         self.template.currentIndexChanged.connect(self.update_template)
+        self.prompt.textChanged.connect(self.update_profile_controls)
         self.draft.textChanged.connect(lambda: self.save_button.setEnabled(bool(self.draft.toPlainText().strip())))
         self.finished.connect(self.stop)
+        self.populate_profiles(self.settings.value(SELECTED_PROFILE_KEY, None))
+        if self.profile_error:
+            self.status.setText(self.profile_error)
+
+    def profile_for(self, identifier):
+        return next((profile for profile in self.profiles if profile["id"] == identifier), None)
+
+    def remember_prompt(self):
+        profile = self.profile_for(self.current_profile)
+        if profile is not None:
+            text = self.prompt.toPlainText()
+            if text == profile_prompt(profile):
+                self.profile_drafts.pop(profile["id"], None)
+            else:
+                self.profile_drafts[profile["id"]] = text
+
+    def populate_profiles(self, selected=None):
+        self.current_profile = None
+        self.template.blockSignals(True)
+        self.template.clear()
+        for profile in self.profiles:
+            self.template.addItem(profile_name(profile), profile["id"])
+        if not self.profiles:
+            self.template.addItem(tr("Keine Profile vorhanden"), None)
+        self.template.insertSeparator(self.template.count())
+        self.template.addItem(tr(REDACTION), REDACTION)
+        row = self.template.findData(selected) if isinstance(selected, str) else -1
+        self.template.setCurrentIndex(max(0, row))
+        self.template.blockSignals(False)
         self.update_template()
 
-    def update_template(self):
+    def update_template(self, *_):
+        self.remember_prompt()
         name = self.template.currentData()
+        profile = self.profile_for(name)
+        self.current_profile = name
         self.prompt.setVisible(name != REDACTION)
         self.source.setReadOnly(name == REDACTION)
         self.run_button.setText(tr("Abschnitte prüfen …") if name == REDACTION else tr("Nacharbeit starten"))
-        prompt = TEMPLATES[name]
-        self.prompt.setPlainText(tr(prompt) if prompt else "")
+        self.prompt.setPlainText(self.profile_drafts.get(name, profile_prompt(profile)) if profile else "")
+        if profile is not None:
+            self.settings.setValue(SELECTED_PROFILE_KEY, profile["id"])
+        elif name != REDACTION:
+            self.status.setText(tr("Lege unter „Profile verwalten …“ ein Nacharbeitsprofil an."))
+        self.update_profile_controls()
+
+    def update_profile_controls(self):
+        profile = self.profile_for(self.template.currentData())
+        editable = self.job is None and not self.profile_error
+        self.manage_profiles_button.setEnabled(editable)
+        self.manage_profiles_button.setToolTip(self.profile_error)
+        self.profile_save_button.setEnabled(bool(editable and profile is not None and
+                                                 self.prompt.toPlainText() != profile_prompt(profile)))
+        self.run_button.setEnabled(self.job is None and (profile is not None or self.template.currentData() == REDACTION))
+
+    def save_profile(self):
+        profile = self.profile_for(self.template.currentData())
+        if self.job or self.profile_error or profile is None:
+            return
+        updated = [edited_profile(item, profile_name(item), self.prompt.toPlainText())
+                   if item["id"] == profile["id"] else dict(item) for item in self.profiles]
+        try:
+            save_profiles(self.settings, updated, expected=self.profiles)
+        except (OSError, ValueError) as error:
+            self.status.setText(str(error))
+            return
+        self.profiles = updated
+        self.profile_drafts.pop(profile["id"], None)
+        self.update_profile_controls()
+        self.status.setText(tr("Profil gespeichert."))
+
+    def manage_profiles(self):
+        if self.job or self.profile_error:
+            return
+        self.remember_prompt()
+        try:
+            dialog = ProfileManagerDialog(self.settings, self, selected=self.template.currentData())
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            dialog.deleteLater()
+            if not accepted:
+                return
+            previous = {item["id"]: profile_prompt(item) for item in self.profiles}
+            profiles = load_profiles(self.settings)
+        except (OSError, ValueError) as error:
+            self.status.setText(str(error))
+            return
+        current = {item["id"]: profile_prompt(item) for item in profiles}
+        self.profile_drafts = {key: value for key, value in self.profile_drafts.items()
+                               if key in current and current[key] == previous.get(key)}
+        selected = self.template.currentData()
+        self.profiles = profiles
+        self.populate_profiles(selected)
+        self.status.setText(tr("Profile gespeichert."))
 
     def run(self):
         if self.job:
             return
         redaction = self.template.currentData() == REDACTION
+        if not redaction and self.profile_for(self.template.currentData()) is None:
+            return
         try:
             config = self.options.config()
         except (ValueError, OSError) as error:
@@ -312,6 +414,7 @@ class TextProcessingDialog(QDialog):
         self.options.setEnabled(False)
         self.source.setReadOnly(True)
         self.prompt.setReadOnly(True)
+        self.update_profile_controls()
         self.status.setText(tr("Text wird bearbeitet …"))
         self.job.launch()
 
@@ -323,6 +426,7 @@ class TextProcessingDialog(QDialog):
         self.options.setEnabled(True)
         self.source.setReadOnly(False)
         self.prompt.setReadOnly(False)
+        self.update_profile_controls()
         if "text" in result:
             self.draft.setPlainText(result["text"])
             self.status.setText(tr("Entwurf erstellt. Bitte vor dem Speichern prüfen."))

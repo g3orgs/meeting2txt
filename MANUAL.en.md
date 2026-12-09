@@ -142,6 +142,12 @@ When reopening a recording, meeting2txt loads its saved results. If you move a p
 
 Choose **Process with a prompt …** in the transcript window. Select a template for minutes or a list of tasks and decisions, or enter your own prompt. You can shorten or edit the input text before processing, then review and save the editable draft separately.
 
+**Manage profiles …**, also available under **Settings → Text processing**, opens the profile manager. Rename the supplied profiles, such as **Brief meeting minutes**, and edit their prompts. **New** creates a profile, **Duplicate** copies the selected profile, and **Delete** removes it after confirmation. **Save** applies the complete profile list; **Cancel** discards your changes in the manager. Profile names must be unique and at most 120 characters long.
+
+To keep a prompt edited directly in the processing window, click **Save profile**. Otherwise it remains a temporary adjustment. Switching profiles retains temporary edits within the open window. Profiles apply to all recordings and remain available after restarting. Deleted defaults do not reappear automatically. Untouched defaults follow the interface language; customized names and prompts retain their exact wording.
+
+**Redact private information** remains available as a separate action and is not an editable prompt profile. **Save draft …** continues to save the processed result as a separate file, independently of profile saving.
+
 Choose a provider and default model under **Settings → Text processing**. You can override both for an individual job. The local option uses the optional Qwen model from **Settings → Models**. OpenAI uses your saved API key and the Responses API. Custom servers use the OpenAI-compatible Chat Completions endpoint. If your server needs authentication, enter its key in **Server API key (optional)**; otherwise, leave it empty. It is stored separately from the OpenAI and transcription keys. The entered key applies immediately to **Load models**, and after saving to text processing and private-passage detection. Enter the model ID directly or click **Load models** if the provider offers a model list. If the key field is empty, the app can use `MEETING2TXT_TEXT_SERVER_API_KEY` from its launch environment. Keys are sent as bearer tokens and require HTTPS. Clear the field and save to remove a stored key.
 
 Before a remote job, the app asks you to confirm sending the displayed text and prompt to the selected provider.
