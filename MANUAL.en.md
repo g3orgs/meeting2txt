@@ -45,7 +45,7 @@ On first launch the app checks for the base models. The speech-recognition model
 
 ### Optional speaker identification
 
-The app can label the microphone and call tracks without an extra model. To distinguish voices within the call or an imported file, install `pyannote/speaker-diarization-community-1`:
+The app can label the microphone and call tracks without an extra model. For local WhisperX speaker identification within the call or an imported file, install `pyannote/speaker-diarization-community-1`:
 
 1. Sign in to Hugging Face, accept the model's access conditions and create a read token. [Model access conditions](https://huggingface.co/pyannote/speaker-diarization-community-1) · [Create a read token](https://huggingface.co/settings/tokens)
 2. Open **Settings → Models**, or use **Set up model …** in the transcript window. Click **Download …** beside the speaker model and enter the token in the dialog.
@@ -58,12 +58,29 @@ Under **Settings → Transcription**, select one provider and save. This applies
 | Provider | Setup |
 |---|---|
 | Local WhisperX (default) | Audio and processing stay on this computer. Install the base models first. |
-| OpenAI API | Enter your OpenAI API key. The app uses `whisper-1` with timestamps. If the field is empty, the app can use `OPENAI_API_KEY` from its launch environment. Usage is billed to the API account. |
+| OpenAI API · Cloud transcription | Select a transcription model (default `gpt-transcribe`) and a speaker model. Both model fields are editable. Enter your OpenAI API key; if empty, the app can use `OPENAI_API_KEY` from its launch environment. Usage is billed to the API account. |
 | Your own OpenAI-compatible server | Set the base URL including `/v1`, for example `http://spark:8000/v1`, and the model ID served there. A server such as vLLM on a DGX Spark must support `POST /v1/audio/transcriptions` and return segment timestamps with `verbose_json`. If authentication is required, enter the key in **Server API key (optional)** and use an HTTPS address. Otherwise, leave the field empty. If it is empty, the app can use `MEETING2TXT_SERVER_API_KEY` from its launch environment. The key is sent as a bearer token and stored separately from the OpenAI key. |
 
 To stop using OpenAI, select another provider and save. To remove a saved key, clear its field and save. Each key is kept in a separate, unencrypted file accessible only to your user. If you also supplied it through an environment variable, remove that variable from the launch environment when appropriate.
 
-The app shows the destination for confirmation before sending audio. It processes long recordings in chunks and keeps the microphone and call tracks separate. To identify speakers later, switch back to local WhisperX and use the saved base transcript.
+The app shows the destination and selected OpenAI models for confirmation before sending audio. It processes long recordings in chunks and keeps the microphone and call tracks separate.
+
+### OpenAI models and timestamps
+
+- **`gpt-transcribe`** uses the new JSON transcription API and language hints. Because it does not provide precise segment timestamps, the app sends at most **30 seconds per chunk**. Playback and subtitles use these approximate request boundaries. The transcript window identifies these times, including after reopening. The app does not invent precise word timings.
+- **`gpt-4o-transcribe`** and **`gpt-4o-mini-transcribe`** also return JSON text with approximate chunk times.
+- **`whisper-1`** continues to use the segment timestamps provided by the API.
+- Selecting **`gpt-4o-transcribe-diarize`** as the transcription model creates the base and speaker versions together. Speaker identification is automatically enabled and does not require a second transcription pass.
+
+### Identify speakers in the OpenAI cloud
+
+Under **OpenAI speaker identification model**, select the speaker model, currently `gpt-4o-transcribe-diarize`. Enable **Identify speakers** in the transcript window. If a base transcript already exists, **Assign speakers** creates only the missing speaker version. No local speech or speaker models are needed.
+
+With separate transcription and speaker models, OpenAI creates a separate transcript of the call track or imported file, with speaker labels and segment timestamps. Its wording may differ from the base version, and this additional request incurs API charges. The existing base transcript and microphone track are preserved. Assign names to **Speaker 1**, **Speaker 2**, etc., then export the chosen version as usual.
+
+For long recordings the app sends up to four short voice references to match speakers across chunks. Unmatched voices receive new labels; identical letters from separate API requests are not assumed to be the same person. Review the assignments in longer recordings.
+
+OpenAI has announced that the legacy models, including `whisper-1` and `gpt-4o-transcribe-diarize`, will shut down on **February 26, 2027**. The editable model fields can accommodate future replacements that support the required text or speaker response formats. See [OpenAI file transcription](https://developers.openai.com/api/docs/guides/speech-to-text) and [deprecations](https://developers.openai.com/api/docs/deprecations).
 
 ## Automatic processing and schedules
 
@@ -85,7 +102,7 @@ Resize any column, including **Name**, by dragging its header separator. Widths 
 
 **Cancel** also stops ongoing audio preparation and sets the recording to **Manual**. Original audio and fully saved transcripts are preserved. Select **Immediately**, **Schedule** or **Start now** to continue. Errors are not retried on every timer tick; choose the mode again or start manually. Confirmed cancellations remain manual after restarting. Following an unexpected shutdown, unfinished automatic jobs resume during their permitted times. Completed jobs are not scheduled again. The plan is stored beside the recording and follows renaming. After moving a project, open its new folder.
 
-Automatic jobs use the provider, models and credentials currently selected under **Transcription**. With OpenAI or a custom server, audio is automatically sent to the configured address without a separate confirmation for each automatic job. Speaker identification can optionally run with local models. Download required models under **Models** beforehand.
+Automatic jobs use the provider, models and credentials currently selected under **Transcription**. With OpenAI or a custom server, audio is automatically sent to the configured address without a separate confirmation for each automatic job. Speaker identification can optionally run with local models or the OpenAI cloud, using the configured OpenAI models and additional API charges for the speaker version. Download required models under **Models** beforehand.
 
 **Keep the app and computer running and awake.** There is no background service or automatic wake-up.
 

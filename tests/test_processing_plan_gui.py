@@ -315,6 +315,40 @@ def exercise():
     assert dialog.preview.toPlainText()
     assert {path: path.read_bytes() for path in older.folder.iterdir()} == older_originals
     dialog.close()
+
+    # Exercise automatic OpenAI base + speaker jobs through a real worker.
+    # All HTTP responses are local fixtures; no model package or live API is used.
+    remote_module = Path.cwd() / "remote_transcription.py"
+    with remote_module.open("a") as stream:
+        stream.write('''
+import os
+class _FixtureOpener:
+    def open(self, request, **kwargs):
+        from pathlib import Path
+        with Path(os.environ["M2T_QA_DIR"], "cloud.requests").open("a") as log:
+            log.write("speakers\\n" if b"diarized_json" in request.data else "base\\n")
+        if b"diarized_json" in request.data:
+            return io.BytesIO(b'{"segments":[{"start":0,"end":0.6,"text":"First voice","speaker":"A"},{"start":0.7,"end":1.4,"text":"Second voice","speaker":"B"}]}')
+        return io.BytesIO(b'{"text":"Base cloud demo"}')
+build_opener = lambda *args: _FixtureOpener()
+''')
+    from api_credentials import save_api_key
+    from transcripts import load_result
+    save_api_key(window.settings, "openai", "demo-key")
+    window.settings.setValue("transcript/backend", "openai")
+    window.settings.setValue("transcript/openai_model", "gpt-transcribe")
+    window.settings.setValue("plan/speakers", True)
+    cloud = Recording.create(project, "Cloud demo", "flac", "Standard")
+    for path in cloud.paths:
+        shutil.copyfile(audio, path)
+    choose_mode(cloud, "immediate")
+    window.plan_rescan_at = 0
+    wait(lambda: read_plan(cloud)["state"] == "done", tick=window.schedule_tick)
+    cloud_files = TranscriptFiles.for_recording(cloud)
+    assert load_result(cloud_files, cloud.paths)[0]["timing"] == "approximate"
+    enriched = load_result(cloud_files, cloud.paths, speakers=True)
+    assert {part["speaker"] for part in enriched} == {"Ich", "Sprecher 1", "Sprecher 2"}
+    assert (root / "cloud.requests").read_text().splitlines() == ["base", "base", "speakers"]
     window.close()
     app.processEvents()
 

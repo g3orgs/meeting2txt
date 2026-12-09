@@ -1,0 +1,20 @@
+{
+  "OpenAI API · Cloud": "OpenAI API · Cloud transcription",
+  "OpenAI-Modell für Transkription": "OpenAI transcription model",
+  "OpenAI-Modell für Sprechererkennung": "OpenAI speaker identification model",
+  "Bei aktivierter Sprechererkennung entsteht eine eigene Cloud-Sprecherfassung. Sie kann vom Basistranskript abweichen und verursacht zusätzliche API-Kosten. Das bisherige Sprechermodell und Whisper werden am 26.02.2027 abgeschaltet.": "Speaker identification creates a separate cloud speaker transcript. It may differ from the base transcript and incurs additional API charges. The legacy speaker model and Whisper will shut down on February 26, 2027.",
+  "Dieses Modell erstellt Transkript und Sprecherfassung zusammen mit Segment-Zeitstempeln.": "This model produces a transcript and speaker identification together with segment timestamps.",
+  "Whisper liefert Segment-Zeitstempel. Das Modell wird am 26.02.2027 abgeschaltet.": "Whisper provides segment timestamps. The model will shut down on February 26, 2027.",
+  "Dieses Modell liefert Text ohne genaue Segmentzeiten. Die App verwendet ungefähre 30-Sekunden-Abschnitte.": "This model returns text without precise segment timestamps. The app uses approximate 30-second chunks.",
+  "Automatische Aufträge verwenden die Quelle aus Transkription. Bei einer API-Quelle wird Audio automatisch an die dort eingestellte Adresse gesendet. Sprecherzuordnung ist lokal und mit der OpenAI-Cloud möglich.": "Automatic jobs use the provider selected under Transcription. With an API provider, audio is automatically sent to the configured address. Speaker identification is available locally and through the OpenAI cloud.",
+  "OpenAI erstellt eine eigene Sprecherfassung mit Zeitstempeln. Dafür wird die Gesprächsspur erneut übertragen und separat abgerechnet.": "OpenAI creates a separate speaker transcript with timestamps. The conversation track is uploaded again and billed separately.",
+  "Ungefähre Abschnittszeiten: Dieses Modell liefert keine genauen Segment-Zeitstempel.": "Approximate chunk times: this model does not provide precise segment timestamps.",
+  "Transkriptionsmodell: {model}": "Transcription model: {model}",
+  "Sprecherfassung: {model}": "Speaker transcript: {model}",
+  "Bitte eine gültige Modell-ID ohne Leerzeichen angeben.": "Enter a valid model ID without spaces.",
+  "Die Cloud-Antwort enthält keine gültigen Sprechersegmente.": "The cloud response does not contain valid speaker segments.",
+  "Die Cloud-Antwort enthält keinen gültigen Transkripttext.": "The cloud response does not contain valid transcript text.",
+  "Cloud-Sprechererkennung": "Cloud speaker identification",
+  "Cloud-Sprechererkennung erfordert die OpenAI-Quelle.": "Cloud speaker identification requires the OpenAI provider.",
+  "Sprecherfassung wird in der OpenAI-Cloud erstellt …": "Creating the speaker transcript in the OpenAI cloud …"
+}

@@ -26,7 +26,8 @@ from cpu_limits import max_transcription_threads
 from playback_dialog import PlaybackControls
 from recording import Recording
 from result_status import subtitle_candidates
-from remote_transcription import DEFAULT_SERVER_MODEL, OPENAI_MODEL, OPENAI_URL, endpoint
+from remote_transcription import (DEFAULT_SERVER_MODEL, OPENAI_URL, endpoint, is_diarization_model,
+                                  selected_openai_model, selected_speaker_model, validate_model)
 from redaction_dialog import RedactionDialog
 from settings_dialog import SettingsDialog
 from text_processing_dialog import TextProcessingDialog
@@ -179,6 +180,10 @@ class TranscriptDialog(QDialog):
         self.draft_label = text_label("")
         self.draft_label.hide()
         layout.addWidget(self.draft_label)
+        self.timing_hint = text_label("")
+        self.timing_hint.setWordWrap(True)
+        self.timing_hint.hide()
+        layout.addWidget(self.timing_hint)
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
         layout.addWidget(self.preview, 1)
@@ -290,6 +295,8 @@ class TranscriptDialog(QDialog):
         if self.backend() != "local":
             self.model_status.setText(tr("Spracherkennung über OpenAI API") if self.backend() == "openai"
                                       else tr("Spracherkennung über eigenen Server"))
+            if self.backend() == "openai":
+                self.model_status.setText(self.model_status.text() + " · " + selected_openai_model(self.settings))
             self.model_status.setToolTip("")
             return
         if not python or not python.is_file():
@@ -337,7 +344,7 @@ class TranscriptDialog(QDialog):
         process.deleteLater()
 
     def initial_results(self, error):
-        self.speakers.setChecked(True in self.results)
+        self.speakers.setChecked(True in self.results or self.cloud_speaker_model_selected())
         if not error:
             if isinstance(self.variant.currentData(), str):
                 self.show_status("Vorhandene SRT angezeigt. Die Zuordnung zur Audioaufnahme ist nicht verifiziert.")
@@ -372,12 +379,22 @@ class TranscriptDialog(QDialog):
         busy = self.process is not None
         has_base = False in self.results
         local = self.backend() == "local"
-        wanted = local and self.speakers.isChecked()
+        speaker_source = local or self.backend() == "openai"
+        direct_speakers = self.cloud_speaker_model_selected()
+        if direct_speakers and not self.speakers.isChecked():
+            self.speakers.setChecked(True)
+        wanted = speaker_source and self.speakers.isChecked()
         self.run_button.setText(tr("Sprecher zuordnen") if has_base and wanted else tr("Transkribieren"))
         self.run_button.setEnabled(not busy and not self.file_tasks and wanted not in self.results)
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy and not self.cancelled)
-        self.speakers.setEnabled(local and not busy and not self.file_tasks)
+        self.speakers.setEnabled(speaker_source and not direct_speakers and not busy and not self.file_tasks)
+        self.speakers.setToolTip(tr("OpenAI erstellt eine eigene Sprecherfassung mit Zeitstempeln. "
+                                   "Dafür wird die Gesprächsspur erneut übertragen und separat abgerechnet.")
+                                if self.backend() == "openai" else tr(
+            "Optional: Benötigt das lokal installierte pyannote-Sprechermodell. "
+            "Für dessen Download sind ein Hugging-Face-Konto, die Annahme der Modellbedingungen "
+            "und ein persönlicher Zugriffstoken erforderlich. Die normale Transkription benötigt keinen Token."))
         self.cpu_threads.setEnabled(local and not busy)
         self.speaker_setup_button.setEnabled(local and not busy and not self.file_tasks)
         self.backend_button.setEnabled(not busy and not self.file_tasks)
@@ -445,6 +462,8 @@ class TranscriptDialog(QDialog):
     def render_preview(self):
         enriched = self.variant.currentData()
         segments = self.display_result(self.results[enriched]) if enriched is not None else []
+        self.timing_hint.setText(tr("Ungefähre Abschnittszeiten: Dieses Modell liefert keine genauen Segment-Zeitstempel."))
+        self.timing_hint.setVisible(any(part.get("timing") == "approximate" for part in segments))
         self.playback_segments = sorted(
             (segment for segment in segments if segment["text"].strip()),
             key=lambda segment: (segment["start"], segment["track"]),
@@ -580,9 +599,14 @@ class TranscriptDialog(QDialog):
     def backend(self):
         return self.settings.value("transcript/backend", "local", type=str)
 
+    def cloud_speaker_model_selected(self):
+        return self.backend() == "openai" and is_diarization_model(selected_openai_model(self.settings))
+
     def setup_transcription(self):
         dialog = SettingsDialog(self.settings, self, section="Transkription", update_window=self.parent())
         if dialog.exec():
+            if self.cloud_speaker_model_selected():
+                self.speakers.setChecked(True)
             self.update_speaker_choices()
             self.check_models()
             self.controls()
@@ -593,10 +617,13 @@ class TranscriptDialog(QDialog):
         backend = self.backend()
         log.info(tr("Auftrag angefordert · Anbieter=%s"), backend)
         remote = backend in ("openai", "server")
+        wanted_speakers = backend in ("local", "openai") and self.speakers.isChecked()
+        if backend == "openai" and is_diarization_model(selected_openai_model(self.settings)):
+            wanted_speakers = True
         api_args = []
         key = ""
         if remote:
-            url, model = OPENAI_URL, OPENAI_MODEL
+            url, model = OPENAI_URL, selected_openai_model(self.settings)
             if backend == "openai":
                 try:
                     key = saved_openai_key(self.settings) or os.environ.get("OPENAI_API_KEY", "").strip()
@@ -616,6 +643,9 @@ class TranscriptDialog(QDialog):
                     return
             try:
                 endpoint(url)
+                validate_model(model)
+                if backend == "openai" and wanted_speakers:
+                    validate_model(selected_speaker_model(self.settings))
                 if key and not url.startswith("https://"):
                     raise ValueError(tr("Für einen API-Schlüssel ist eine HTTPS-Serveradresse erforderlich."))
             except ValueError as error:
@@ -626,11 +656,20 @@ class TranscriptDialog(QDialog):
                 confirmation.setWindowTitle(tr("Audio übertragen"))
                 confirmation.setTextFormat(Qt.TextFormat.PlainText)
                 confirmation.setText(tr("Die ausgewählten Audiospuren werden zur Transkription gesendet.\n\nZiel: {url}", url=url))
+                if backend == "openai":
+                    detail = tr("Transkriptionsmodell: {model}", model=model)
+                    if wanted_speakers:
+                        detail += "\n" + tr("Sprecherfassung: {model}", model=(
+                            model if is_diarization_model(model) else selected_speaker_model(self.settings)))
+                    confirmation.setInformativeText(detail)
                 confirmation.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
                 confirmation.setDefaultButton(QMessageBox.StandardButton.No)
                 if confirmation.exec() != QMessageBox.StandardButton.Yes:
                     return False
             api_args = ["--api-url", url, "--api-model", model]
+            if backend == "openai" and wanted_speakers:
+                api_args.extend(["--api-speaker-model", (model if is_diarization_model(model)
+                                                       else selected_speaker_model(self.settings))])
         python = Path(sys.executable) if remote else python_for_whisperx(self.settings)
         if not python or not python.is_file() or not os.access(python, os.X_OK):
             if os.environ.get("MEETING2TXT_WHISPERX_PYTHON"):
@@ -648,7 +687,7 @@ class TranscriptDialog(QDialog):
         self.process = process
         self.cancelled = False
         self.draft_parts.clear()
-        self.requested_speakers = not remote and self.speakers.isChecked()
+        self.requested_speakers = wanted_speakers
         self.diagnostic = self.worker_error = ""
         self.missing_model = None
         env = QProcessEnvironment.systemEnvironment()
@@ -703,6 +742,7 @@ class TranscriptDialog(QDialog):
                     "Spracherkennung": (5, recognition_end),
                     "Zeitstempel": (recognition_end, base_end),
                     "Sprecher erkennen": (78, 99),
+                    "Cloud-Sprechererkennung": (78, 99),
                     "API-Transkription": (5, base_end),
                 }.get(phase, (0, base_end))
                 overall = start + (end - start) * value // 100

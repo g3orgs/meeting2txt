@@ -23,6 +23,7 @@ from audio import Audio, RATE, sources
 from app_update import REPO_URL
 from recording import Recording, recordings
 from recording_table import RecordingTable
+from remote_transcription import is_diarization_model, selected_openai_model
 from project_file import ensure_project
 from audio_formats import selected_format, selected_quality
 from transcribe_worker import AUDIO_EXTENSIONS, request_for
@@ -778,8 +779,10 @@ class Window(QMainWindow):
         self.plan_rescan_at = 0
 
     def wants_speakers(self):
-        return (self.settings.value("plan/speakers", False, type=bool) and
-                self.settings.value("transcript/backend", "local", type=str) == "local")
+        backend = self.settings.value("transcript/backend", "local", type=str)
+        return (backend in ("local", "openai") and (
+            self.settings.value("plan/speakers", False, type=bool) or
+            backend == "openai" and is_diarization_model(selected_openai_model(self.settings))))
 
     def plan_due(self, value, now=None):
         # A saved 'done' flag does not prove that the currently requested results still exist.

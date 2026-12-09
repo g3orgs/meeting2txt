@@ -8,7 +8,7 @@ from PySide6.QtCore import QProcess, Qt, QTime, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QMessageBox, QStackedWidget, QTableWidget, QTableWidgetItem,
+    QLineEdit, QListWidget, QMessageBox, QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem,
     QCheckBox, QPlainTextEdit, QRadioButton, QTabWidget, QTextBrowser, QTimeEdit, QVBoxLayout, QWidget,
 )
 from cyber_button import CyberButton as QPushButton
@@ -24,7 +24,8 @@ from base_model_setup_dialog import BaseModelSetupDialog, RedactionModelSetupDia
 from model_cache import configured_cache, default_cache, delete_model
 from app_update import REPO_URL
 from text_processing_dialog import TextOptions
-from remote_transcription import DEFAULT_SERVER_MODEL, endpoint
+from remote_transcription import (DEFAULT_SERVER_MODEL, OPENAI_MODELS, OPENAI_SPEAKER_MODEL, endpoint,
+                                  is_diarization_model, selected_openai_model, selected_speaker_model, validate_model)
 from processing_plan import MODES, WEEKDAYS, default_mode, schedule
 log = session_log.component("modelle.cache")
 
@@ -323,8 +324,34 @@ class SettingsDialog(QDialog):
 
         add_backend("local", tr("Lokal · WhisperX"),
                     tr("Audio und Spracherkennung bleiben auf diesem Rechner."))
-        add_backend("openai", tr("OpenAI API · Whisper"),
+        add_backend("openai", tr("OpenAI API · Cloud"),
                     tr("Audio wird nach Bestätigung an OpenAI gesendet. Die API rechnet separat ab."))
+        self.openai_model = QComboBox()
+        self.openai_model.setEditable(True)
+        self.openai_model.addItems(OPENAI_MODELS)
+        self.openai_model.setCurrentText(selected_openai_model(self.settings))
+        caption = QLabel(tr("OpenAI-Modell für Transkription"))
+        caption.setBuddy(self.openai_model)
+        layout.addWidget(caption)
+        layout.addWidget(self.openai_model)
+        self.openai_model_hint = QLabel()
+        self.openai_model_hint.setWordWrap(True)
+        layout.addWidget(self.openai_model_hint)
+        self.openai_speaker_model = QComboBox()
+        self.openai_speaker_model.setEditable(True)
+        self.openai_speaker_model.addItem(OPENAI_SPEAKER_MODEL)
+        self.openai_speaker_model.setCurrentText(selected_speaker_model(self.settings))
+        caption = QLabel(tr("OpenAI-Modell für Sprechererkennung"))
+        caption.setBuddy(self.openai_speaker_model)
+        layout.addWidget(caption)
+        layout.addWidget(self.openai_speaker_model)
+        hint = QLabel(tr("Bei aktivierter Sprechererkennung entsteht eine eigene Cloud-Sprecherfassung. "
+                         "Sie kann vom Basistranskript abweichen und verursacht zusätzliche API-Kosten. "
+                         "Das bisherige Sprechermodell und Whisper werden am 26.02.2027 abgeschaltet."))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.openai_model.currentTextChanged.connect(self.update_openai_hint)
+        self.update_openai_hint()
         self.openai_key = QLineEdit()
         self.openai_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.openai_key.setPlaceholderText(tr("Optional über OPENAI_API_KEY"))
@@ -366,7 +393,20 @@ class SettingsDialog(QDialog):
             layout.addWidget(QLabel(tr("Der gespeicherte API-Schlüssel konnte nicht gelesen werden.")))
         layout.addWidget(QLabel(tr("Zum Entfernen das Feld leeren und speichern.")))
         layout.addStretch()
-        return page
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(page)
+        return scroll
+
+    def update_openai_hint(self):
+        model = self.openai_model.currentText().strip()
+        if is_diarization_model(model):
+            text = tr("Dieses Modell erstellt Transkript und Sprecherfassung zusammen mit Segment-Zeitstempeln.")
+        elif model == "whisper-1":
+            text = tr("Whisper liefert Segment-Zeitstempel. Das Modell wird am 26.02.2027 abgeschaltet.")
+        else:
+            text = tr("Dieses Modell liefert Text ohne genaue Segmentzeiten. Die App verwendet ungefähre 30-Sekunden-Abschnitte.")
+        self.openai_model_hint.setText(text)
 
     def plan_page(self):
         page = QWidget()
@@ -406,7 +446,7 @@ class SettingsDialog(QDialog):
         hint = QLabel(tr("Wochentage gelten für den Beginn des Zeitfensters. Laufende Aufträge werden nach dem Zeitfenster abgeschlossen. App und Rechner müssen laufen."))
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        hint = QLabel(tr("Automatische Aufträge verwenden die Quelle aus Transkription. Bei einer API-Quelle wird Audio automatisch an die dort eingestellte Adresse gesendet. Sprecherzuordnung ist nur mit lokalen Modellen möglich."))
+        hint = QLabel(tr("Automatische Aufträge verwenden die Quelle aus Transkription. Bei einer API-Quelle wird Audio automatisch an die dort eingestellte Adresse gesendet. Sprecherzuordnung ist lokal und mit der OpenAI-Cloud möglich."))
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addStretch()
@@ -691,6 +731,12 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, tr("Zeitplan"), tr("Bitte unterschiedliche Start- und Endzeiten sowie mindestens einen Wochentag wählen."))
             return
         backend = self.transcription_backends.checkedButton().property("backend")
+        try:
+            validate_model(self.openai_model.currentText().strip())
+            validate_model(self.openai_speaker_model.currentText().strip())
+        except ValueError as error:
+            QMessageBox.warning(self, tr("Transkription"), str(error))
+            return
         if backend == "server":
             try:
                 endpoint(self.server_url.text().strip())
@@ -712,6 +758,8 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, tr("Nacharbeit"), tr("Der API-Schlüssel konnte nicht gespeichert werden."))
             return
         self.settings.setValue("transcript/backend", backend)
+        self.settings.setValue("transcript/openai_model", self.openai_model.currentText().strip())
+        self.settings.setValue("transcript/openai_speaker_model", self.openai_speaker_model.currentText().strip())
         self.settings.setValue("transcript/server_url", self.server_url.text().strip())
         self.settings.setValue("transcript/server_model", self.server_model.text().strip())
         self.settings.setValue("plan/default", self.plan_default.currentData())

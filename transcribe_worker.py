@@ -11,6 +11,7 @@ from i18n import WorkerMessage, tr
 from session_log import diagnostic_fields
 from model_cache import MissingCachedModel
 from recording import Recording
+from remote_transcription import OPENAI_SPEAKER_MODEL, is_diarization_model, is_openai
 from result_status import inspect_results, read_existing_srt, source_details
 from speaker_names import apply_names, refresh_speaker_exports
 from transcripts import adopt_base_srt, export_result, load_result, render_result, save_result, source_fingerprint
@@ -56,6 +57,10 @@ def run(source, speakers, *, remote=None):
         notify("percentage", {"phase": phase, "value": value})
 
     paths, files = source_details(source)
+    cloud = remote is not None and is_openai(remote["base_url"])
+    direct_speakers = cloud and is_diarization_model(remote["model"])
+    speakers = speakers or direct_speakers
+    cloud_result = None
     fingerprint = source_fingerprint(paths)
     def base_checkpoint():
         return load_result(files, paths, verified_sources=fingerprint, with_revision=True)
@@ -73,7 +78,12 @@ def run(source, speakers, *, remote=None):
                                      folder=files.prefix.parent))
         if remote:
             from remote_transcription import transcribe
-            segments = transcribe(paths, progress, preview=preview, percent=percent, **remote)
+            options = {key: remote[key] for key in ("base_url", "model", "key")}
+            segments = transcribe(paths, progress, preview=preview, percent=percent, **options)
+            if direct_speakers:
+                cloud_result = segments
+                labels = ("Ich", "Gespräch") if len(paths) == 2 else ("",)
+                segments = [{**segment, "speaker": labels[segment["track"]]} for segment in segments]
         else:
             import speech
             segments = speech.transcribe(paths, progress, preview=preview, percent=percent)
@@ -89,9 +99,19 @@ def run(source, speakers, *, remote=None):
     export_result(files.base_txt, segments, "txt", overwrite=True)
     notify("base", WorkerMessage("Basistranskript gespeichert." if segments else "Keine Sprache erkannt."))
     if speakers and load_result(files, paths, speakers=True, verified_sources=fingerprint) is None:
-        import speech
-        enriched = (segments if isinstance(source, Recording) and source.tracks == ("Mikro",)
-                    else speech.diarize(paths, segments, progress, percent=percent))
+        if isinstance(source, Recording) and source.tracks == ("Mikro",):
+            enriched = segments
+        elif cloud_result is not None:
+            track = len(paths) - 1
+            enriched = [*[segment for segment in segments if segment["track"] != track],
+                        *[segment for segment in cloud_result if segment["track"] == track]]
+        elif cloud:
+            from remote_transcription import diarize
+            enriched = diarize(paths, segments, progress, base_url=remote["base_url"], key=remote["key"],
+                               model=remote.get("speaker_model", OPENAI_SPEAKER_MODEL), percent=percent)
+        else:
+            import speech
+            enriched = speech.diarize(paths, segments, progress, percent=percent)
         progress(WorkerMessage("Transkript mit Sprecherzuordnung wird gespeichert …"))
         save_result(files, paths, enriched, speakers=True, expected_sources=fingerprint,
                     expected_base_revision=revision)
@@ -109,6 +129,7 @@ def main():
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--api-url")
     parser.add_argument("--api-model")
+    parser.add_argument("--api-speaker-model", default=OPENAI_SPEAKER_MODEL)
     parser.add_argument("request")
     args = parser.parse_args()
     try:
@@ -116,7 +137,8 @@ def main():
         remote = None
         if args.api_url:
             remote = {"base_url": args.api_url, "model": args.api_model,
-                      "key": os.environ.pop("MEETING2TXT_WORKER_API_KEY", "")}
+                      "key": os.environ.pop("MEETING2TXT_WORKER_API_KEY", ""),
+                      "speaker_model": args.api_speaker_model}
         run(source_from_request(args.request), args.speakers, remote=remote)
     except ModuleNotFoundError as error:
         message = WorkerMessage("Der gewählten WhisperX-Umgebung fehlt das Python-Modul {module}.", module=error.name)
