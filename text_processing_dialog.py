@@ -454,7 +454,7 @@ class TextProcessingDialog(QDialog):
         if not name:
             return target
         label = clean_title(name) or tr("Profil")
-        suffix = " – " + label + (target.suffix or ".md")
+        suffix = " – " + label + (target.suffix or ".txt")
         limit = 255 - len(suffix.encode("utf-8"))
         stem = target.stem.encode("utf-8")[:limit].decode("utf-8", errors="ignore").rstrip(" .")
         return target.with_name(stem + suffix)
@@ -462,7 +462,7 @@ class TextProcessingDialog(QDialog):
     def save(self):
         text_filter = tr("Text (*.txt)")
         filename, file_format = QFileDialog.getSaveFileName(
-            self, tr("Entwurf speichern"), str(self.suggested_output_path()), tr("Markdown (*.md)") + ";;" + text_filter)
+            self, tr("Entwurf speichern"), str(self.suggested_output_path()), text_filter + ";;" + tr("Markdown (*.md)"))
         if not filename:
             return
         target = Path(filename)

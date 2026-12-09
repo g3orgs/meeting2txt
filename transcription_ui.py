@@ -900,7 +900,7 @@ class TranscriptDialog(QDialog):
             protected.append(self.source.folder / "aufnahme.json")
         dialog = TextProcessingDialog(
             render_result(segments, "txt"), self.settings, python,
-            self.paths[0].parent / (self.suggested_name() + tr(" – Nacharbeit.md")),
+            self.paths[0].parent / (self.source.stem + ".txt"),
             {path.resolve() for path in protected},
             lambda config: self.redact(segments, config), self)
         try:
