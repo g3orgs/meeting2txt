@@ -134,6 +134,8 @@ Wenn du nur den Arbeitsauftrag im Nacharbeitsfenster änderst, übernimmt **Prof
 
 **Private Stellen bereinigen** bleibt als eigene Aktion verfügbar und ist kein bearbeitbares Promptprofil. **Entwurf speichern …** speichert weiterhin das verarbeitete Ergebnis als eigene Datei und ist unabhängig vom Speichern eines Profils.
 
+Der vorgeschlagene Dateiname beim Speichern enthält das für den Entwurf verwendete Profil, zum Beispiel `Besprechung – Nacharbeit – Kurzes Meetingprotokoll.md`. Ein späterer Profilwechsel ändert diese Zuordnung nicht. Den Dateinamen kannst du im Speicherdialog anpassen.
+
 Unter **Einstellungen → Nacharbeit** legst du Anbieter und Standardmodell fest. Beides lässt sich im Auftragsfenster vorübergehend ändern. Lokal wird das optionale Qwen-Modell aus **Einstellungen → Modelle** verwendet. OpenAI verwendet den vorhandenen API-Schlüssel und die Responses API. Für eigene Server werden OpenAI-kompatible Chat Completions verwendet. Hinterlege bei Bedarf einen Schlüssel im Feld **Server-API-Schlüssel (optional)**; ohne Anmeldung bleibt es leer. Er wird unabhängig von den Schlüsseln für OpenAI und die Transkription gespeichert. Der eingegebene Schlüssel gilt sofort für **Modelle laden** und nach dem Speichern für Nacharbeit und das Bereinigen privater Stellen. **Modelle laden** fragt die Modellliste ab, falls der Anbieter sie bereitstellt. Eine Modell-ID kannst du auch direkt eingeben. Bei leerem Schlüsselfeld verwendet die App bei Bedarf `MEETING2TXT_TEXT_SERVER_API_KEY` aus ihrer Startumgebung. API-Schlüssel werden als Bearer-Token gesendet und erfordern HTTPS. Zum Entfernen das Feld leeren und speichern.
 
 Vor einem Auftrag an einen Server bestätigt die App die Übertragung des angezeigten Textes und des Prompts.

@@ -17,6 +17,7 @@ from session_log import component
 from model_cache import set_cache_environment
 from remote_transcription import OPENAI_URL, endpoint
 from text_worker import DEFAULT_OPENAI_MODEL, LOCAL_MODEL
+from recording import clean_title
 from prompt_profiles import (DEFAULT_TEMPLATES, REDACTION, SELECTED_PROFILE_KEY, default_profiles,
                              edited_profile, load_profiles, profile_name, profile_prompt, save_profiles)
 from prompt_profiles_dialog import ProfileManagerDialog
@@ -226,6 +227,8 @@ class TextProcessingDialog(QDialog):
         self.redact = redact
         self.job = None
         self.profile_error = ""
+        self.pending_profile_name = None
+        self.draft_profile_name = None
         try:
             self.profiles = load_profiles(settings)
         except (OSError, ValueError) as error:
@@ -405,6 +408,7 @@ class TextProcessingDialog(QDialog):
             return
         if config["backend"] != "local" and not confirm_send(self, config):
             return
+        self.pending_profile_name = profile_name(self.profile_for(self.template.currentData()))
         self.job = TextJob(self, python, self.settings, {
             "operation": "generate", "config": config, "text": text, "prompt": prompt,
         })
@@ -428,6 +432,7 @@ class TextProcessingDialog(QDialog):
         self.prompt.setReadOnly(False)
         self.update_profile_controls()
         if "text" in result:
+            self.draft_profile_name = self.pending_profile_name
             self.draft.setPlainText(result["text"])
             self.status.setText(tr("Entwurf erstellt. Bitte vor dem Speichern prüfen."))
         else:
@@ -442,10 +447,22 @@ class TextProcessingDialog(QDialog):
             job.waitForFinished(1500)
             job.deleteLater()
 
+    def suggested_output_path(self):
+        target = Path(self.output_path)
+        profile = self.profile_for(self.template.currentData())
+        name = self.draft_profile_name or (profile_name(profile) if profile else "")
+        if not name:
+            return target
+        label = clean_title(name) or tr("Profil")
+        suffix = " – " + label + (target.suffix or ".md")
+        limit = 255 - len(suffix.encode("utf-8"))
+        stem = target.stem.encode("utf-8")[:limit].decode("utf-8", errors="ignore").rstrip(" .")
+        return target.with_name(stem + suffix)
+
     def save(self):
         text_filter = tr("Text (*.txt)")
         filename, file_format = QFileDialog.getSaveFileName(
-            self, tr("Entwurf speichern"), str(self.output_path), tr("Markdown (*.md)") + ";;" + text_filter)
+            self, tr("Entwurf speichern"), str(self.suggested_output_path()), tr("Markdown (*.md)") + ";;" + text_filter)
         if not filename:
             return
         target = Path(filename)

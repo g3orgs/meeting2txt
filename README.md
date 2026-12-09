@@ -6,7 +6,7 @@
 
 **Record a meeting on your Linux computer, then read its German transcript.**
 
-**Current version: 4.0.26**
+**Current version: 4.0.27**
 
 Choose your microphone and the audio output used for the call. meeting2txt records them as separate tracks and produces a timestamped transcript. You can also open an existing audio file.
 
@@ -46,7 +46,7 @@ The application code is licensed under Apache 2.0. The German VoxPopuli timestam
 
 **Meetings aufnehmen und als Text lesen. Lokal auf deinem Linux-Rechner.**
 
-**Aktuelle Version: 4.0.26**
+**Aktuelle Version: 4.0.27**
 
 Du willst nach einem Teams-Call schnell nachsehen, was besprochen wurde? Mit **meeting2txt** nimmst du dein Mikrofon und den Gesprächston auf. Aus der Aufnahme macht die App ein deutsches Transkript mit Zeitstempeln. Du kannst auch eine vorhandene Audiodatei öffnen und direkt transkribieren.
 
