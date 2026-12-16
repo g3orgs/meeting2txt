@@ -111,7 +111,7 @@ Automatic jobs use the provider, models and credentials currently selected under
 1. Choose a project folder and optionally enter a meeting title. The app marks the project with `.meeting2txt-project.json` and adds this marker to older projects when you reopen them.
 2. Select your microphone and the output device used by Teams or your other call software. The call track captures every application playing through that output. Check both live level meters.
 3. Click **5 s sound check** and listen to each track individually. Sound checks are temporary and are removed when the app closes.
-4. To record just one track, tick **Mute microphone** or **Mute system audio**. Excluding both disables recording. The meters and sound check continue to monitor both devices.
+4. Tick **Mute microphone** or **Mute system audio** whenever needed, including during recording. Both audio tracks remain present; a muted track records silence until you untick it. Recording and its clock continue even with both tracks muted, keeping the timelines synchronized. These controls mute the local recording independently of Teams. The meters and sound check retain the original signal; mute controls are disabled during the five-second sound check.
 5. Click **Start recording**, then **Stop** when the meeting ends. The mono audio files are stored under `project/YYYY-MM-DD/HH-MM-SS Meeting title/`. Without a title, the folder is named after the start time. The `aufnahme.json` file records the format, quality and available tracks.
 6. Select a recording in the table to see its duration in minutes:seconds and the combined size of its tracks in MB. Click **Listen / transcribe …**. Tick the tracks you want to hear, pause playback, or click or drag the seek bar to jump to a different position. The current transcript segment is highlighted.
 
@@ -127,6 +127,8 @@ Choose the format and quality for future recordings under **Settings → Recordi
 | Ogg Vorbis | 48, 64 or 96 kbit/s |
 
 ## Transcribe, assign names and export
+
+Click a **timecode at the start of a transcript line**, such as `[00:12:34]`, to play audio from that segment using the selected tracks. If the audio mix still needs preparation, playback starts at the clicked position once ready. The exact segment time is used, including milliseconds. This lets you listen to a voice before assigning its name in the speaker dropdowns. You can still select and copy text, and highlighting continues to follow playback.
 
 **Prevent standby**, next to **CPU threads**, enables a temporary sleep inhibitor. It is on by default and your choice is saved. The inhibitor covers the entire transcription and speaker-identification job, including automatic and cloud jobs. It is released when the job completes, is cancelled, or the window closes. You can also switch it off and on during a job.
 

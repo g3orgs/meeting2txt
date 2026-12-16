@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import re
 import signal
 import shutil
 import sys
@@ -15,7 +16,7 @@ from pathlib import Path
 from PySide6.QtCore import QElapsedTimer, QProcess, QProcessEnvironment, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPalette, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
     QPlainTextEdit, QProgressBar, QSpinBox, QTextEdit, QVBoxLayout,
 )
 from cyber_button import CyberButton as QPushButton
@@ -74,6 +75,53 @@ def text_label(text):
     label.setWordWrap(True)
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return label
+
+
+class TranscriptPreview(QPlainTextEdit):
+    timecode_clicked = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setReadOnly(True)
+        self.seeking_enabled = False
+        self.mouse_pressed = False
+        self.pressed_row = None
+        self.pressed_position = None
+        self.viewport().setMouseTracking(True)
+
+    def timecode_at(self, position):
+        if not self.seeking_enabled:
+            return None
+        cursor = self.cursorForPosition(position)
+        match = re.match(r"\[\d{2,}:\d{2}:\d{2}\]", cursor.block().text())
+        if match and cursor.positionInBlock() < match.end():
+            return cursor.blockNumber()
+        return None
+
+    def mousePressEvent(self, event):
+        self.mouse_pressed = event.button() == Qt.MouseButton.LeftButton
+        self.pressed_position = event.position().toPoint()
+        self.pressed_row = self.timecode_at(self.pressed_position) if self.mouse_pressed else None
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        pointer = not self.mouse_pressed and self.timecode_at(event.position().toPoint()) is not None
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if pointer else Qt.CursorShape.IBeamCursor)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        row, self.pressed_row = self.pressed_row, None
+        self.mouse_pressed = False
+        if (event.button() == Qt.MouseButton.LeftButton and row is not None
+                and not self.textCursor().hasSelection()
+                and (event.position().toPoint() - self.pressed_position).manhattanLength() < QApplication.startDragDistance()
+                and self.timecode_at(event.position().toPoint()) == row):
+            self.timecode_clicked.emit(row)
+
+    def mouseDoubleClickEvent(self, event):
+        self.pressed_row = None
+        super().mouseDoubleClickEvent(event)
 
 
 class TranscriptDialog(QDialog):
@@ -197,8 +245,8 @@ class TranscriptDialog(QDialog):
         self.timing_hint.setWordWrap(True)
         self.timing_hint.hide()
         layout.addWidget(self.timing_hint)
-        self.preview = QPlainTextEdit()
-        self.preview.setReadOnly(True)
+        self.preview = TranscriptPreview()
+        self.preview.timecode_clicked.connect(self.seek_transcript_row)
         layout.addWidget(self.preview, 1)
         bottom = QHBoxLayout()
         self.open_button = QPushButton()
@@ -244,6 +292,7 @@ class TranscriptDialog(QDialog):
         self.draft_label.setText(tr("Vorläufiger Text"))
         self.preview.setAccessibleName(tr("Transkriptvorschau"))
         self.preview.setPlaceholderText(tr("Hier erscheint der Text mit Zeitstempeln."))
+        self.preview.setToolTip(tr("Zeitcode anklicken: Audio an dieser Stelle abspielen. Text lässt sich weiterhin markieren und kopieren."))
         self.open_button.setText(tr("SRT öffnen"))
         self.export_button.setText(tr("Exportieren …"))
         self.redact_button.setText(tr("Nacharbeit per Prompt …"))
@@ -485,6 +534,7 @@ class TranscriptDialog(QDialog):
         self.playback_starts = [segment["start"] for segment in self.playback_segments]
         self.playback_ends = list(accumulate((segment["end"] for segment in self.playback_segments), max))
         self.playback_rows = None
+        self.preview.seeking_enabled = bool(self.playback_segments)
         self.preview.setExtraSelections([])
         if enriched is None:
             self.preview.clear()
@@ -492,6 +542,10 @@ class TranscriptDialog(QDialog):
             self.preview.setPlainText(render_result(segments, "txt").rstrip() or tr("Keine Sprache erkannt."))
         if self.playback.duration:
             self.follow_playback(self.playback.position)
+
+    def seek_transcript_row(self, row):
+        if 0 <= row < len(self.playback_segments):
+            self.playback.jump_to(round(self.playback_segments[row]["start"] * 1000))
 
     def follow_playback(self, milliseconds):
         if not self.playback_segments:
@@ -518,7 +572,7 @@ class TranscriptDialog(QDialog):
             highlights.append(highlight)
         self.preview.setExtraSelections(highlights)
         original_cursor = self.preview.textCursor()
-        if not original_cursor.hasSelection():
+        if not original_cursor.hasSelection() and not self.preview.mouse_pressed:
             self.preview.setTextCursor(QTextCursor(document.findBlockByNumber(anchor)))
             self.preview.ensureCursorVisible()
 

@@ -78,6 +78,7 @@ class PlaybackControls(QWidget):
         self.duration = self.position = 0
         self.progress = b""
         self.play_start = 0
+        self.pending_seek = None
         self.segments = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -184,22 +185,27 @@ class PlaybackControls(QWidget):
         log.info(tr("Audiomix beendet · Exit=%d"), code)
         self.toggle.setEnabled(True)
         if code:
+            self.pending_seek = None
             self.set_status("Wiedergabe konnte nicht vorbereitet werden.")
             return
         try:
             with wave.open(str(self.audio_path), "rb") as source:
                 self.duration = round(1000 * source.getnframes() / source.getframerate())
         except (OSError, EOFError, wave.Error) as error:
+            self.pending_seek = None
             self.set_status("Wiedergabe konnte nicht geöffnet werden: {error}", error=error)
             return
         self.slider.setRange(0, self.duration)
         self.slider.setEnabled(bool(self.duration))
         self.stop_button.setEnabled(bool(self.duration))
+        if self.pending_seek is not None:
+            target, self.pending_seek = self.pending_seek, None
+            self.set_position(target)
         if not self.duration:
             self.set_status("Die Aufnahme ist leer.")
             return
         self.change_tracks()
-        if self.toggle.isEnabled():
+        if self.toggle.isEnabled() and self.position < self.duration:
             self.play()
 
     def change_tracks(self, *_):
@@ -250,6 +256,21 @@ class PlaybackControls(QWidget):
         self.stop()
         self.set_position(value)
         if playing and self.position < self.duration:
+            self.play()
+
+    def jump_to(self, value):
+        """Start at an exact transcript time, including before the mix is ready."""
+        value = max(0, value)
+        if self.encoder.state() != QProcess.ProcessState.NotRunning:
+            self.pending_seek = value
+            return
+        if not self.duration:
+            self.pending_seek = value
+            self.prepare()
+            return
+        playing = self.is_playing()
+        self.seek(value)
+        if not playing and self.toggle.isEnabled() and self.position < self.duration:
             self.play()
 
     def skip(self, offset):
@@ -308,6 +329,7 @@ class PlaybackControls(QWidget):
 
     def process_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
+            self.pending_seek = None
             self.set_status("Wiedergabe konnte nicht gestartet werden.")
             self.toggle.setText(tr("Abspielen"))
             self.toggle.setEnabled(any(track.isChecked() for track in self.tracks))

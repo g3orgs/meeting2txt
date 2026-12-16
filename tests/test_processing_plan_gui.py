@@ -115,7 +115,7 @@ def exercise():
     assert window.record_mode.currentText() == tr("Zeitplan")
 
     # Finalize a real recording with the inherited choice; no model starts yet.
-    def capture(paths, *args):
+    def capture(paths, *args, **kwargs):
         for path in paths:
             shutil.copyfile(audio, path)
         window.audio.writing = True

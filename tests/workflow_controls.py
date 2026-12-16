@@ -195,12 +195,13 @@ def check_audio_actions(window, project, audio_file):
     window.controls()
     window.mute_mic.click()
     window.mute_output.click()
-    assert not window.record.isEnabled()
+    assert window.record.isEnabled()
     window.mute_mic.click()
     window.mute_output.click()
     assert window.record.isEnabled()
 
-    def capture(paths, *args):
+    def capture(paths, *args, muted=(False, False)):
+        window.audio.set_muted(*muted)
         window.audio.writing = True
         for path in paths:
             shutil.copyfile(audio_file, path)
@@ -208,6 +209,8 @@ def check_audio_actions(window, project, audio_file):
     with patch.object(window.audio, "start", capture), patch.object(window.audio, "stop") as stop:
         window.probe.click()
         assert window.testing
+        assert not window.mute_mic.isEnabled() and not window.mute_output.isEnabled()
+        assert window.audio.muted == (False, False)
         window.record.click()
         stop.assert_called_once()
         window.audio.writing = False
@@ -216,12 +219,23 @@ def check_audio_actions(window, project, audio_file):
             for index, listen in enumerate(window.listen):
                 listen.click()
                 play.assert_called_with(window.probe_paths[index])
+        window.mute_mic.setChecked(True)
         window.record.click()
         assert window.session and not window.testing
+        assert window.session.tracks == ("Mikro", "Gespräch")
+        assert window.audio.muted == (True, False)
+        assert window.mute_mic.isEnabled() and window.mute_output.isEnabled()
+        window.mute_output.click()
+        assert window.audio.muted == (True, True) and window.audio.writing
+        assert window.record.isEnabled()
+        window.mute_mic.click()
+        assert window.audio.muted == (False, True)
         window.record.click()
         window.audio.writing = False
         window.finished(True, "")
         assert window.selected()
+    window.mute_mic.setChecked(False)
+    window.mute_output.setChecked(False)
     with patch.object(QFileDialog, "getOpenFileName", return_value=(str(audio_file), "")), \
             patch.object(QInputDialog, "getText", return_value=("Demo import", True)):
         window.import_project_button.click()

@@ -82,6 +82,21 @@ def levels(pcm):
     return result
 
 
+def silence_channels(pcm, muted):
+    """Replace muted PCM samples without removing frames or changing the other channel."""
+    if not any(muted):
+        return pcm
+    if all(muted):
+        return bytes(len(pcm))
+    data = bytearray(pcm)
+    zeros = bytes(len(pcm) // FRAME_BYTES)
+    for channel, silent in enumerate(muted):
+        if silent:
+            data[channel * 2::FRAME_BYTES] = zeros
+            data[channel * 2 + 1::FRAME_BYTES] = zeros
+    return bytes(data)
+
+
 class Audio(QObject):
     meter = Signal(float, float)
     available = Signal(bool)
@@ -96,6 +111,8 @@ class Audio(QObject):
         self.ready = False
         self.writing = False
         self.tail = b""
+        self.tail_muted = (False, False)
+        self.muted = (False, False)
         self.last_data = 0.
         self.frames = 0
         self.watchdog = QTimer(self)
@@ -110,6 +127,7 @@ class Audio(QObject):
             process.deleteLater()
         self.ready = False
         self.tail = b""
+        self.tail_muted = (False, False)
         self.available.emit(False)
         self.meter.emit(-60, -60)
 
@@ -140,9 +158,15 @@ class Audio(QObject):
     def read_audio(self, process):
         if process is not self.capture:
             return
+        previous_tail = bool(self.tail)
+        previous_mute = self.tail_muted
         data = self.tail + bytes(process.readAllStandardOutput())
         length = len(data) // FRAME_BYTES * FRAME_BYTES
         self.tail = data[length:]
+        # A partial frame can straddle a mute change. Keep either side's mute
+        # for that frame so unmuting cannot reveal a buffered sample.
+        self.tail_muted = (tuple(a or b for a, b in zip(previous_mute, self.muted))
+                           if previous_tail and not length else self.muted)
         if not length:
             return
         data = data[:length]
@@ -152,16 +176,31 @@ class Audio(QObject):
             log.info(tr("Erste Audiodaten empfangen"))
             self.available.emit(True)
         if self.writing:
-            if self.encoder.bytesToWrite() > RATE * FRAME_BYTES * 5 or self.encoder.write(data) < 0:
+            recorded = silence_channels(data, self.muted)
+            if previous_tail and any(previous_mute):
+                recorded = silence_channels(recorded[:FRAME_BYTES], previous_mute) + recorded[FRAME_BYTES:]
+            if self.encoder.bytesToWrite() > RATE * FRAME_BYTES * 5 or self.encoder.write(recorded) < 0:
                 self.stop()
                 self.problem.emit("Schreiben zu langsam oder unterbrochen. Aufnahme gestoppt.")
             else:
                 self.frames += length // FRAME_BYTES
         self.meter.emit(*levels(data))
 
-    def start(self, paths, tracks=("Mikro", "Gespräch"), fmt="opus", quality="32 kbit/s"):
+    def set_muted(self, mic, output):
+        muted = (bool(mic), bool(output))
+        if muted == self.muted:
+            return
+        # Drain samples captured under the previous state before allowing sound
+        # again. Device preview and meters always retain the original signal.
+        if self.capture and self.writing:
+            self.read_audio(self.capture)
+        self.muted = muted
+        log.info(tr("Aufnahmestummschaltung · Mikrofon=%s · Gespräch=%s"), *muted)
+
+    def start(self, paths, tracks=("Mikro", "Gespräch"), fmt="opus", quality="32 kbit/s", *, muted=(False, False)):
         if self.encoder or not self.ready:
             raise RuntimeError(tr("Audioquellen sind noch nicht bereit."))
+        self.set_muted(*muted)
         process = QProcess(self)
         log.info(tr("FFmpeg-Encoder startet · Format=%s · Spuren=%d"), fmt, len(tracks))
         process.start("ffmpeg", encode_args(paths, tracks, fmt, quality))

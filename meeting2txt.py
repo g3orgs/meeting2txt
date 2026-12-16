@@ -233,7 +233,7 @@ class Window(QMainWindow):
         self.mute_output = QCheckBox()
         for widget in (self.mute_mic, self.mute_output):
             mute_row.addWidget(widget)
-            widget.toggled.connect(self.controls)
+            widget.toggled.connect(self.change_recording_mute)
         mute_row.addStretch()
         layout.addLayout(mute_row)
         test_row = QHBoxLayout()
@@ -343,6 +343,8 @@ class Window(QMainWindow):
         self.delete_button.setText(tr("Aufnahme löschen"))
         self.mute_mic.setText(tr("Mikrofon nicht aufnehmen"))
         self.mute_output.setText(tr("Gesprächston nicht aufnehmen"))
+        for widget in (self.mute_mic, self.mute_output):
+            widget.setToolTip(tr("Auch während der Aufnahme umschaltbar: Die Spur zeichnet Stille auf und bleibt zeitlich synchron. Pegelvorschau und Tonprobe zeigen weiterhin das Originalsignal."))
         self.record_mode_label.setText(tr("Danach:"))
         self.record_mode.setAccessibleName(tr("Verarbeitung nach der Aufnahme"))
         self.history.retranslate_ui()
@@ -701,11 +703,17 @@ class Window(QMainWindow):
             if self.testing and seconds >= 5:
                 self.stop_recording()
 
+    def change_recording_mute(self, *_):
+        if self.session and not self.testing and self.audio.writing:
+            self.audio.set_muted(self.mute_mic.isChecked(), self.mute_output.isChecked())
+        self.controls()
+
     def controls(self, *_):
         busy = self.session is not None
-        for widget in (self.choose, self.title, self.refresh, self.mic.combo, self.output.combo,
-                       self.mute_mic, self.mute_output):
+        for widget in (self.choose, self.title, self.refresh, self.mic.combo, self.output.combo):
             widget.setEnabled(not busy)
+        for widget in (self.mute_mic, self.mute_output):
+            widget.setEnabled(not busy or (self.audio.writing and not self.testing))
         self.record.setText(tr("Stopp") if busy else tr("Aufnahme starten"))
         role = "recordActive" if busy else "record"
         if self.record.objectName() != role:
@@ -713,8 +721,7 @@ class Window(QMainWindow):
             self.record.style().unpolish(self.record)
             self.record.style().polish(self.record)
             self.record.update()
-        self.record.setEnabled(self.audio.writing if busy else self.audio.ready and bool(self.folder.text())
-                               and not (self.mute_mic.isChecked() and self.mute_output.isChecked()))
+        self.record.setEnabled(self.audio.writing if busy else self.audio.ready and bool(self.folder.text()))
         self.probe.setEnabled(not busy and self.audio.ready)
         for widget in self.listen:
             widget.setEnabled(not busy and bool(self.probe_paths))
@@ -1037,13 +1044,11 @@ class Window(QMainWindow):
                 entry = Recording(Path(self.temp.name), "Probe", "")
             else:
                 fmt = selected_format(self.settings)
-                tracks = tuple(track for track, muted in (
-                    ("Mikro", self.mute_mic.isChecked()), ("Gespräch", self.mute_output.isChecked()))
-                    if not muted)
                 entry = Recording.create(Path(self.folder.text()), self.title.text(),
-                                         fmt, selected_quality(self.settings, fmt), tracks)
+                                         fmt, selected_quality(self.settings, fmt))
                 update_plan(entry, mode=self.record_mode.currentData(), state="idle")
-            self.audio.start(entry.paths, entry.tracks, entry.format, entry.metadata["quality"])
+            muted = (False, False) if probe else (self.mute_mic.isChecked(), self.mute_output.isChecked())
+            self.audio.start(entry.paths, entry.tracks, entry.format, entry.metadata["quality"], muted=muted)
         except (OSError, RuntimeError, ValueError) as error:
             if entry and not probe:
                 for path in entry.paths:

@@ -1,0 +1,5 @@
+{
+  "Aufnahmestummschaltung · Mikrofon=%s · Gespräch=%s": "Recording mute · Microphone=%s · Conversation=%s",
+  "Auch während der Aufnahme umschaltbar: Die Spur zeichnet Stille auf und bleibt zeitlich synchron. Pegelvorschau und Tonprobe zeigen weiterhin das Originalsignal.": "Can also be changed during recording: the track records silence and stays synchronized. Level preview and sound check still show the original signal.",
+  "Zeitcode anklicken: Audio an dieser Stelle abspielen. Text lässt sich weiterhin markieren und kopieren.": "Click a timecode to play audio from that point. You can still select and copy text."
+}
