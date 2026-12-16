@@ -163,7 +163,7 @@ class ServerApiKeyTest(unittest.TestCase):
                 save_api_key(self.settings, "server", stored)
                 runner = Mock(settings=self.settings, process=None, file_tasks=[])
                 runner.backend.return_value = "server"
-                runner.cpu_threads.value.return_value = 1
+                self.settings.setValue("transcript/threads", 1)
                 runner.prevent_sleep.isChecked.return_value = False
                 with (patch.dict(os.environ, {"MEETING2TXT_SERVER_API_KEY": environment}),
                       patch("transcription_ui.QMessageBox") as confirmation,

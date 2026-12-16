@@ -111,11 +111,11 @@ def apply_theme(settings, app=None):
         QProgressBar { background: %(track)s; color: %(text)s; border: 1px solid %(border)s;
             border-radius: %(small_radius)s; text-align: center; }
         QProgressBar::chunk { background: %(accent)s; border-radius: %(small_radius)s; }
-        QSlider#playbackSeek { min-height: 28px; }
-        QSlider#playbackSeek::groove:horizontal { height: 8px; background: %(track)s;
+        QSlider#playbackSeek, QSlider#cpuThreads { min-height: 28px; }
+        QSlider#playbackSeek::groove:horizontal, QSlider#cpuThreads::groove:horizontal { height: 8px; background: %(track)s;
             border: 1px solid %(muted)s; border-radius: 4px; }
-        QSlider#playbackSeek::sub-page:horizontal { background: %(accent)s; border-radius: 4px; }
-        QSlider#playbackSeek::handle:horizontal { width: 16px; margin: -5px 0;
+        QSlider#playbackSeek::sub-page:horizontal, QSlider#cpuThreads::sub-page:horizontal { background: %(accent)s; border-radius: 4px; }
+        QSlider#playbackSeek::handle:horizontal, QSlider#cpuThreads::handle:horizontal { width: 16px; margin: -5px 0;
             background: %(accent)s; border: 1px solid %(text)s; border-radius: 8px; }
         QToolTip { background: %(surface)s; color: %(text)s; border: 1px solid %(border)s; padding: 5px; }
         QScrollBar:vertical { background: %(bg)s; width: 11px; }

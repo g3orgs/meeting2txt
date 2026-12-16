@@ -123,6 +123,7 @@ exit 0
                      "recording_table.py", "processing_plan.py", "result_status.py",
                      "prompt_profiles.py", "prompt_profiles_dialog.py", "locales/en/profiles.json",
                      "power_inhibitor.py", "locales/en/power.json", "locales/en/live_audio.json",
+                     "performance_settings.py", "cpu_benchmark.py", "locales/en/performance.json",
                      "locales/en/recording_table.json", "locales/en/plan.json"):
             self.assertEqual((self.data / "meeting2txt/app" / name).read_bytes(),
                              (INSTALLER.parent / name).read_bytes())

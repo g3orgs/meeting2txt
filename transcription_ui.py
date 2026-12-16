@@ -17,13 +17,13 @@ from PySide6.QtCore import QElapsedTimer, QProcess, QProcessEnvironment, Qt, QTi
 from PySide6.QtGui import QDesktopServices, QPalette, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
-    QPlainTextEdit, QProgressBar, QSpinBox, QTextEdit, QVBoxLayout,
+    QPlainTextEdit, QProgressBar, QTextEdit, QVBoxLayout,
 )
 from cyber_button import CyberButton as QPushButton
 
 from api_credentials import saved_api_key, saved_openai_key
 from i18n import render_message, tr
-from cpu_limits import max_transcription_threads
+from cpu_limits import configured_threads
 from power_inhibitor import SleepInhibitor
 from playback_dialog import PlaybackControls
 from recording import Recording
@@ -198,14 +198,6 @@ class TranscriptDialog(QDialog):
         self.cancel_button.clicked.connect(self.cancel)
         actions.addWidget(self.run_button)
         actions.addWidget(self.cancel_button)
-        self.cpu_option = QLabel()
-        self.cpu_threads = QSpinBox()
-        maximum = max_transcription_threads()
-        self.cpu_threads.setRange(1, maximum)
-        self.cpu_threads.setValue(self.settings.value("transcript/threads", min(4, maximum), type=int))
-        self.cpu_option.setBuddy(self.cpu_threads)
-        actions.addWidget(self.cpu_option)
-        actions.addWidget(self.cpu_threads)
         self.prevent_sleep = QPushButton()
         self.prevent_sleep.setCheckable(True)
         self.prevent_sleep.setChecked(self.settings.value("transcript/prevent_sleep", True, type=bool))
@@ -284,8 +276,6 @@ class TranscriptDialog(QDialog):
         self.speaker_setup_button.setText(tr("Modell einrichten …"))
         self.backend_button.setText(tr("Transkription einstellen …"))
         self.cancel_button.setText(tr("Abbrechen"))
-        self.cpu_option.setText(tr("CPU-Threads"))
-        self.cpu_threads.setAccessibleName(tr("CPU-Threads für die Transkription"))
         self.update_sleep_button()
         self.progress_bar.setAccessibleName(tr("Fortschritt der aktuellen Phase"))
         self.variant.setAccessibleName(tr("Transkriptfassung"))
@@ -300,9 +290,6 @@ class TranscriptDialog(QDialog):
             "Optional: Benötigt das lokal installierte pyannote-Sprechermodell. "
             "Für dessen Download sind ein Hugging-Face-Konto, die Annahme der Modellbedingungen "
             "und ein persönlicher Zugriffstoken erforderlich. Die normale Transkription benötigt keinen Token."))
-        self.cpu_threads.setToolTip(tr(
-            "Bei mehreren verfügbaren CPUs bleibt mindestens eine logische CPU "
-            "außerhalb des Transkriptionsauftrags."))
         detail = tr("Importierte Audiodatei")
         if isinstance(self.source, Recording):
             names = self.playback.track_names
@@ -458,7 +445,6 @@ class TranscriptDialog(QDialog):
             "Optional: Benötigt das lokal installierte pyannote-Sprechermodell. "
             "Für dessen Download sind ein Hugging-Face-Konto, die Annahme der Modellbedingungen "
             "und ein persönlicher Zugriffstoken erforderlich. Die normale Transkription benötigt keinen Token."))
-        self.cpu_threads.setEnabled(local and not busy)
         self.speaker_setup_button.setEnabled(local and not busy and not self.file_tasks)
         self.backend_button.setEnabled(not busy and not self.file_tasks)
         self.open_button.setEnabled(bool(self.results) and not self.file_tasks)
@@ -820,8 +806,7 @@ class TranscriptDialog(QDialog):
         process.readyReadStandardError.connect(self.read_errors)
         process.finished.connect(self.finished_job)
         process.errorOccurred.connect(self.process_error)
-        threads = self.cpu_threads.value()
-        self.settings.setValue("transcript/threads", threads)
+        threads = configured_threads(self.settings)
         args = ["-u", str(Path(__file__).with_name("transcribe_worker.py").absolute()),
                 "--threads", str(threads)]
         if self.requested_speakers:

@@ -28,6 +28,7 @@ from prompt_profiles_dialog import ProfileManagerDialog
 from remote_transcription import (DEFAULT_SERVER_MODEL, OPENAI_MODELS, OPENAI_SPEAKER_MODEL, endpoint,
                                   is_diarization_model, selected_openai_model, selected_speaker_model, validate_model)
 from processing_plan import MODES, WEEKDAYS, default_mode, schedule
+from performance_settings import PerformanceSettings
 log = session_log.component("modelle.cache")
 
 MODEL_LABELS = {"base": "Sprachmodell", "alignment": "Zeitstempelmodell (Deutsch)",
@@ -61,6 +62,7 @@ class SettingsDialog(QDialog):
         sections = (
             ("Aufnahme", self.audio_page), ("Sprecher", self.speaker_page),
             ("Modelle", self.models_page), ("Transkription", self.transcription_page),
+            ("Leistung", self.performance_page),
             ("Zeitplan", self.plan_page),
             ("Nacharbeit", self.text_page), ("Darstellung", self.appearance_page),
             ("Sprache", self.language_page), ("Debug", self.debug_page),
@@ -85,7 +87,21 @@ class SettingsDialog(QDialog):
         root.addWidget(buttons)
         self.finished.connect(self.stop_model_scan)
         self.finished.connect(self.text_options.stop)
+        self.finished.connect(self.performance_options.stop_benchmark)
         self.scan_cache()
+
+    def performance_page(self):
+        def can_benchmark():
+            for owner in (self.parent(), self.update_window):
+                if owner is not None and (getattr(owner, "session", None) or getattr(owner, "lock_owner", None)
+                                          or getattr(owner, "processing_active", False)):
+                    return False
+            return True
+        self.performance_options = PerformanceSettings(self.settings, self, can_benchmark=can_benchmark)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.performance_options)
+        return scroll
 
     def speaker_page(self):
         page = QWidget()
@@ -774,6 +790,7 @@ class SettingsDialog(QDialog):
         self.settings.setValue("transcript/openai_speaker_model", self.openai_speaker_model.currentText().strip())
         self.settings.setValue("transcript/server_url", self.server_url.text().strip())
         self.settings.setValue("transcript/server_model", self.server_model.text().strip())
+        self.performance_options.save()
         self.settings.setValue("plan/default", self.plan_default.currentData())
         self.settings.setValue("plan/enabled", self.plan_enabled.isChecked())
         self.settings.setValue("plan/start", self.plan_start.time().toString("HH:mm"))

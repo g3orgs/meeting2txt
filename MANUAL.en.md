@@ -126,11 +126,19 @@ Choose the format and quality for future recordings under **Settings → Recordi
 | MP3 | 64, 96 or 128 kbit/s |
 | Ogg Vorbis | 48, 64 or 96 kbit/s |
 
+## Choose CPU performance
+
+Under **Settings → Performance**, choose the CPU threads for new manual and automatic jobs. The slider ranges from **1 to all available logical CPU threads**. Your existing saved selection is retained. Running jobs keep their thread count; changes apply when the next job starts. The transcript window no longer has a separate thread control.
+
+The initial suggestion uses roughly three quarters of the threads and leaves at least one CPU free when several are available. **Run short CPU test** compares several thread counts within this budget in about five seconds. It suggests the smallest measured count that reaches at least 90% of the best measured performance. **Apply suggestion** sets the slider to that count; **Save** persists your selection and the test result. **Cancel** discards settings changes. You can also cancel the test itself; closing the settings stops it.
+
+This is a synthetic CPU benchmark, not a speech-recognition test. It downloads no models and uses no audio. The result is a guide: speech models and other running applications affect actual load. You may still select every thread; the app then indicates that no CPU reserve remains. The transcription worker runs at a lower priority and uses at most the selected number of logical CPUs. A system with only one logical CPU cannot keep a separate CPU reserve. Cloud models run on their respective servers.
+
 ## Transcribe, assign names and export
 
 Click a **timecode at the start of a transcript line**, such as `[00:12:34]`, to play audio from that segment using the selected tracks. If the audio mix still needs preparation, playback starts at the clicked position once ready. The exact segment time is used, including milliseconds. This lets you listen to a voice before assigning its name in the speaker dropdowns. You can still select and copy text, and highlighting continues to follow playback.
 
-**Prevent standby**, next to **CPU threads**, enables a temporary sleep inhibitor. It is on by default and your choice is saved. The inhibitor covers the entire transcription and speaker-identification job, including automatic and cloud jobs. It is released when the job completes, is cancelled, or the window closes. You can also switch it off and on during a job.
+**Prevent standby**, in the transcript window, enables a temporary sleep inhibitor. It is on by default and your choice is saved. The inhibitor covers the entire transcription and speaker-identification job, including automatic and cloud jobs. It is released when the job completes, is cancelled, or the window closes. You can also switch it off and on during a job.
 
 This uses `systemd-inhibit`. If it is unavailable or the system refuses the inhibitor, the button shows **Standby protection unavailable**; its tooltip and the debug log explain why. Processing continues without standby protection. Your general power settings are preserved. No inhibitor is held while the app is only waiting for a scheduled start.
 

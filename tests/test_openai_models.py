@@ -74,7 +74,7 @@ class OpenAIModelsTest(unittest.TestCase):
         runner.backend.return_value = "openai"
         runner.parent.return_value = None
         runner.speakers.isChecked.return_value = True
-        runner.cpu_threads.value.return_value = 1
+        self.settings.setValue("transcript/threads", 1)
         runner.prevent_sleep.isChecked.return_value = False
         with (patch.dict(os.environ, {"OPENAI_API_KEY": "demo-api-key"}),
               patch("transcription_ui.saved_openai_key", return_value=""),

@@ -108,11 +108,19 @@ Automatische Aufträge verwenden die aktuell unter **Transkription** gewählte Q
 
 Unter **⚙ → Aufnahme** gelten Format und Qualität für alle danach gestarteten Aufnahmen, bis sie wieder geändert werden. Zur Wahl stehen Opus (24/32/48 kbit/s), FLAC (Schnell/Standard/Kompakt), MP3 (64/96/128 kbit/s) und Ogg Vorbis (48/64/96 kbit/s). Standard ist Opus mit 32 kbit/s. Die FLAC-Stufen ändern nur die Kompression und Rechenzeit; die Audiodaten bleiben verlustfrei.
 
+## CPU-Leistung einstellen
+
+Unter **Einstellungen → Leistung** legst du die CPU-Threads für neue manuelle und automatische Aufträge fest. Der Schieberegler reicht von **1 bis zu allen verfügbaren logischen CPU-Threads**. Die bisher gespeicherte Auswahl bleibt erhalten. Laufende Aufträge behalten ihre Threadzahl; Änderungen gelten ab dem nächsten Start. Im Transkriptfenster gibt es dafür kein eigenes Feld mehr.
+
+Der anfängliche Vorschlag nutzt ungefähr drei Viertel der Threads und lässt bei mehreren verfügbaren CPUs mindestens eine als Reserve. Mit **Kurzen CPU-Test starten** vergleichst du in etwa fünf Sekunden verschiedene Threadzahlen innerhalb dieser Grenze. Der Test schlägt die kleinste gemessene Threadzahl vor, die mindestens 90 % der besten gemessenen Leistung erreicht. Über **Vorschlag übernehmen** setzt du den Regler auf diesen Wert; **Speichern** übernimmt die Auswahl und das Testergebnis dauerhaft. **Abbrechen** verwirft Änderungen in den Einstellungen. Der Test selbst ist ebenfalls abbrechbar und wird beim Schließen beendet.
+
+Der Benchmark ist ein synthetischer CPU-Test, kein Test der Spracherkennung. Er lädt keine Modelle und verwendet kein Audio. Seine Empfehlung ist ein Richtwert; Sprachmodelle und andere laufende Programme beeinflussen die tatsächliche Auslastung. Du kannst weiterhin alle Threads auswählen. Dann zeigt die App an, dass keine CPU-Reserve bleibt. Der eigentliche Transkriptionsprozess läuft mit niedrigerer Priorität und verwendet höchstens die gewählte Zahl logischer CPUs. Auf einem System mit nur einem logischen Thread ist keine separate CPU-Reserve möglich. Cloud-Modelle laufen auf dem jeweiligen Server.
+
 ## Transkribieren
 
 Im Transkript kannst du auf den **Zeitcode am Zeilenanfang**, etwa `[00:12:34]`, klicken. Der Player springt zum Beginn dieses Segments und spielt dort mit den gewählten Tonspuren ab. Falls das Audio noch vorbereitet werden muss, startet es anschließend an der angeklickten Stelle. Die tatsächliche Segmentzeit wird verwendet, einschließlich ihrer Millisekunden. So kannst du eine Stimme direkt anhören und anschließend über die Sprecher-Dropdowns zuordnen. Text markieren und kopieren funktioniert weiterhin; die Hervorhebung folgt auch wie bisher dem Player.
 
-Neben **CPU-Threads** schaltet **Standby verhindern** eine vorübergehende Standby-Sperre ein. Der Schalter ist standardmäßig eingeschaltet; deine Auswahl bleibt gespeichert. Die Sperre gilt während der gesamten Transkription und Sprechererkennung, auch bei automatischen Aufträgen und Cloud-Verarbeitung. Nach Abschluss, Abbruch oder Schließen des Fensters wird sie freigegeben. Du kannst sie auch während eines Auftrags aus- und einschalten.
+Im Transkriptfenster schaltet **Standby verhindern** eine vorübergehende Standby-Sperre ein. Der Schalter ist standardmäßig eingeschaltet; deine Auswahl bleibt gespeichert. Die Sperre gilt während der gesamten Transkription und Sprechererkennung, auch bei automatischen Aufträgen und Cloud-Verarbeitung. Nach Abschluss, Abbruch oder Schließen des Fensters wird sie freigegeben. Du kannst sie auch während eines Auftrags aus- und einschalten.
 
 Die App verwendet dafür `systemd-inhibit`. Fehlt das Programm oder verweigert das System die Sperre, zeigt der Button **Standby-Schutz fehlt**; der Tooltip und das Debug-Protokoll nennen den Grund. Die Verarbeitung läuft dann ohne Standby-Schutz weiter. Die allgemeinen Energiespareinstellungen bleiben erhalten. Während die App nur auf einen geplanten Start wartet, ist keine Sperre aktiv.
 

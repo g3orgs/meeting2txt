@@ -1,0 +1,23 @@
+{
+  "Leistung": "Performance",
+  "CPU-Threads für lokale Transkription": "CPU threads for local transcription",
+  "Verfügbar: {total} logische CPU-Threads": "Available: {total} logical CPU threads",
+  "Gilt für neue manuelle und automatische Aufträge. Laufende Aufträge behalten ihre Threadzahl. Cloud-Modelle werden auf dem Server ausgeführt.": "Applies to new manual and automatic jobs. Running jobs keep their thread count. Cloud models run on the server.",
+  "Vorschlag übernehmen": "Apply suggestion",
+  "Kurzen CPU-Test starten": "Run short CPU test",
+  "Der lokale CPU-Test dauert etwa 5 Sekunden und lässt rund ein Viertel der Threads frei. Er vergleicht mehrere Threadzahlen und empfiehlt die kleinste mit nahezu voller gemessener Leistung. Die Empfehlung ist ein Richtwert; Sprachmodelle und andere Programme können sich anders verhalten.": "The local CPU test takes about 5 seconds and reserves roughly a quarter of the threads. It compares several thread counts and suggests the smallest with almost full measured performance. This is a guide; speech models and other programs may behave differently.",
+  "Alle {total} Threads gewählt: keine CPU-Reserve für andere Programme.": "All {total} threads selected: no CPU reserve for other programs.",
+  "{count} von {total} Threads; {reserve} logische CPUs bleiben außerhalb des Auftrags.": "{count} of {total} threads; {reserve} logical CPUs remain outside the job.",
+  "CPU-Test": "CPU test",
+  "Vorgabe mit CPU-Reserve": "Default with CPU reserve",
+  "Vorschlag: {threads} Threads · {source}": "Suggestion: {threads} threads · {source}",
+  "CPU-Test abgebrochen. Die Auswahl bleibt erhalten.": "CPU test cancelled. Your selection is retained.",
+  "Den CPU-Test bitte nach Ende der Aufnahme oder Verarbeitung starten.": "Please run the CPU test after recording or processing has finished.",
+  "CPU-Test abbrechen": "Cancel CPU test",
+  "CPU-Test startet …": "Starting CPU test …",
+  "Teste {threads} CPU-Threads …": "Testing {threads} CPU threads …",
+  "CPU-Test abgeschlossen. Der Vorschlag wird erst mit „Vorschlag übernehmen“ ausgewählt und mit „Speichern“ dauerhaft übernommen.": "CPU test completed. Select the suggestion with “Apply suggestion”, then save it permanently with “Save”.",
+  "CPU-Test fehlgeschlagen. {detail}": "CPU test failed. {detail}",
+  "Kein gültiges Testergebnis.": "No valid test result.",
+  "Zeitlimit beim CPU-Test überschritten. Bitte später erneut versuchen.": "CPU test timed out. Please try again later."
+}
